@@ -1,0 +1,7 @@
+{
+  "$schema": "https://unpkg.com/@datadog/create-apps/dist/datadog-app.config.schema.json",
+  "datadogSite": "datadoghq.com",
+  "id": "00000000-0000-0000-0000-000000000000",
+  "name": "Achievement Tracker",
+  "tags": []
+}
