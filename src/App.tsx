@@ -1,72 +1,67 @@
 import './App.css';
 
+import { Modal } from '@datadog/druids/dialogs/Modal';
+import { Button } from '@datadog/druids/form/Button';
+import { Select } from '@datadog/druids/form/Select';
+import { HorizontalSeparator } from '@datadog/druids/layout/HorizontalSeparator';
+import { MessageBox } from '@datadog/druids/misc/MessageBox';
+import { CommentIcon } from '@datadog/druids/icons/Comment';
+import { BellIcon } from '@datadog/druids/icons/Bell';
+import { ProminentTabList } from '@datadog/druids/nav/ProminentTabList';
+import { Badge } from '@datadog/druids/pills/Badge';
+import { Text } from '@datadog/druids/typography/Text';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type ClipboardEvent, type DragEvent, type FormEvent, useEffect, useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
-import { CategoryIcon } from './CategoryIcon';
-import { CATEGORIES, type Category, duplicateMessage, type Entry, findDuplicate, MAX_IMAGE_CHARS, normalize, toCSV } from './lib/entry';
-import { mode, store } from './lib/store';
+import { CATEGORY_ICONS } from './CategoryIcon';
+import { CredlySync } from './components/CredlySync';
+import { EntryFormModal } from './components/EntryFormModal';
+import { EntryList } from './components/EntryList';
+import { type Draft, QuickAdd } from './components/QuickAdd';
+import { ReviewSummary } from './components/ReviewSummary';
+import { CATEGORIES, type Category, duplicateMessage, type Entry, fillBlanks, findDuplicate, normalize, toCSV } from './lib/entry';
+import { currentPeriod, inPeriod, isPeriod, listPeriods, type PeriodId, periodLabel } from './lib/period';
+import { commentsEnabled, mode, store } from './lib/store';
+import { download, errText, isPermissionError, today } from './lib/ui';
+import { useHashState } from './lib/useHashState';
+import { useSeenComments } from './lib/useSeenComments';
 
-type Draft = Partial<Entry> & { isNew: boolean };
-
-const today = () => new Date().toISOString().slice(0, 10);
-const fmtDay = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-const fmtMonth = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
-const safeLink = (u?: string) => (u && /^https:\/\//i.test(u) ? u : '');
-
-/** Shrink a screenshot to a JPEG data URL small enough to fit in one Datadog Datastore row (100 KB). */
-async function compressImage(file: File): Promise<string> {
-    const bmp = await createImageBitmap(file);
-    for (const [maxW, q] of [[1200, 0.72], [1000, 0.65], [850, 0.6], [700, 0.55], [560, 0.5], [440, 0.45]] as const) {
-        const scale = Math.min(1, maxW / bmp.width);
-        const c = document.createElement('canvas');
-        c.width = Math.round(bmp.width * scale);
-        c.height = Math.round(bmp.height * scale);
-        const ctx = c.getContext('2d')!;
-        ctx.fillStyle = '#fff'; // transparent PNGs would turn black as JPEG
-        ctx.fillRect(0, 0, c.width, c.height);
-        ctx.drawImage(bmp, 0, 0, c.width, c.height);
-        const url = c.toDataURL('image/jpeg', q);
-        if (url.length <= MAX_IMAGE_CHARS) return url;
-    }
-    throw new Error('That screenshot is too large to keep.');
-}
-const firstImage = (files: FileList | File[] | null | undefined) => [...(files ?? [])].find((x) => x.type.startsWith('image/'));
-
-function download(name: string, text: string, type: string) {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type }));
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-
-// Always dark, to match the artifact. Inside Datadog's frame, prefers-color-scheme and the Datadog theme
-// input both follow Datadog's own setting, so neither can be trusted to mean "the user wants dark".
-const theme = 'dark' as 'light' | 'dark';
-
-/** Backend errors arrive as "Execution failed: Error: <message>\n    at …"; keep just the message. */
-const errText = (e: unknown, fallback: string) =>
-    (e instanceof Error ? e.message : String(e ?? '')).replace(/^(Execution failed:\s*)?(Error:\s*)?/, '').split(/\n\s*at\s/)[0].trim() || fallback;
+type Tab = 'timeline' | 'review';
+// DRUIDS needs a stable tabs array (it re-measures on change).
+const TABS: { label: string; value: Tab }[] = [{ label: 'Timeline', value: 'timeline' }, { label: 'Review summary', value: 'review' }];
 
 function App() {
     const qc = useQueryClient();
-    useEffect(() => {
-        document.documentElement.style.colorScheme = theme;
-        document.documentElement.style.background = document.body.style.background = theme === 'dark' ? '#131117' : '#ffffff';
-    }, []);
+    const [hash, setHash] = useHashState();
+    const period: PeriodId | 'all' = hash.period === 'all' ? 'all' : isPeriod(hash.period ?? '') ? (hash.period as PeriodId) : currentPeriod();
+    const tab: Tab = hash.tab === 'review' ? 'review' : 'timeline';
+    const [denied, setDenied] = useState(false); // a write came back "forbidden": this viewer can only read
+    // Viewers without write access to entries (your manager) are always in manager view.
+    const accessQ = useQuery({ queryKey: ['canEdit'], queryFn: () => store.canEdit(), staleTime: Infinity, retry: false });
+    const isViewer = accessQ.data === false || denied;
+    const readOnly = hash.view === 'manager' || isViewer || accessQ.isPending; // hide add/edit until access is known
+    const managerView = hash.view === 'manager' || isViewer;
 
     const entriesQ = useQuery({ queryKey: ['entries'], queryFn: () => store.list() });
+    const commentsQ = useQuery({ queryKey: ['comments'], queryFn: () => store.comments(), enabled: commentsEnabled });
     const entries = useMemo(() => entriesQ.data ?? [], [entriesQ.data]);
+    const comments = useMemo(() => commentsQ.data ?? [], [commentsQ.data]);
 
-    const [filter, setFilter] = useState<Category | ''>('');
-    const [link, setLink] = useState('');
-    const [shot, setShot] = useState(''); // compressed data URL
+    const { newComments, newEntryIds, markSeen, markAllSeen } = useSeenComments(comments);
+    const [filter, setFilter] = useState<Category | 'all' | 'feedback' | 'new'>('all');
     const [draft, setDraft] = useState<Draft | null>(null);
-    const [viewing, setViewing] = useState<Entry | null>(null);
+    const [note, setNote] = useState('');
+    const [viewing, setViewing] = useState<{ image: string; title: string } | null>(null);
     const [msg, setMsg] = useState('');
-    const [over, setOver] = useState(false);
+    const importRef = useRef<HTMLInputElement>(null);
 
+    const inScope = useMemo(() => (period === 'all' ? entries : entries.filter((e) => inPeriod(e.date, period))), [entries, period]);
+    const withFeedback = useMemo(() => new Set(comments.map((c) => c.entry_id)), [comments]);
+    const shown = filter === 'all' ? inScope : filter === 'feedback' ? inScope.filter((e) => withFeedback.has(e.id)) : filter === 'new' ? entries.filter((e) => newEntryIds.has(e.id)) : inScope.filter((e) => e.category === filter);
+    const periods = useMemo(() => listPeriods(entries.map((e) => e.date)), [entries]);
+    const periodName = period === 'all' ? 'all time' : periodLabel(period);
+
+    const onWriteError = (e: unknown) => { if (isPermissionError(e)) setDenied(true); };
     const save = useMutation({
         mutationFn: async (e: Partial<Entry>) => {
             // Instant check against what's on screen; the server checks again before writing.
@@ -74,9 +69,9 @@ function App() {
             if (dup) throw new Error(duplicateMessage(dup));
             return store.save(e);
         },
-        onSuccess: () => { qc.invalidateQueries({ queryKey: ['entries'] }); setDraft(null); setMsg(''); },
+        onSuccess: () => { qc.invalidateQueries({ queryKey: ['entries'] }); setDraft(null); },
+        onError: onWriteError,
     });
-    const openDraft = (d: Draft | null) => { save.reset(); remove.reset(); setDraft(d); };
     const remove = useMutation({
         mutationFn: (id: string) => store.remove(id),
         onSuccess: (_r, id) => {
@@ -85,353 +80,191 @@ function App() {
             setDraft(null);
             setMsg('Deleted.');
         },
+        onError: onWriteError,
     });
-    const fill = useMutation({
-        mutationFn: async () => {
-            const url = link.trim();
-            // In Datadog, Bits reads links only; the screenshot stays in the browser and is attached to the draft.
-            if (mode === 'datadog' && !url) throw new Error('SCREENSHOT_ONLY');
-            const image = shot && mode === 'local' ? { mediaType: 'image/jpeg', base64: shot.split(',')[1] } : undefined;
-            return store.extract({ url: url || undefined, image });
-        },
-        onSuccess: (e) => {
-            openDraft({ ...e, id: undefined, created_at: undefined, image: shot, isNew: true });
-            const dup = findDuplicate(entries, { ...e, id: undefined });
-            setMsg(dup ? `Heads up: this looks like "${dup.title}" (${dup.date}), which is already logged.` : 'Check the details, then save.');
-            setLink('');
-            setShot('');
-        },
-        onError: (e) => {
-            setMsg(e instanceof Error && e.message === 'SCREENSHOT_ONLY'
-                ? 'Screenshot attached. Bits reads links, not images, so fill in the details below (or add a link and press Fill with Bits).'
-                : `${errText(e, 'Could not read that.')} You can add it manually.`);
-            openDraft({ link: safeLink(link.trim()), image: shot, isNew: true });
-        },
-    });
-
-    const pickImage = (files: FileList | File[] | null | undefined) => {
-        const f = firstImage(files);
-        if (!f) return false;
-        compressImage(f).then((url) => { setShot(url); setMsg(''); }, (e) => setMsg(e.message));
-        return true;
-    };
-    const onPaste = (e: ClipboardEvent) => {
-        if (draft || !firstImage(e.clipboardData?.files)) return; // the open form handles its own paste
-        e.preventDefault();
-        pickImage(e.clipboardData.files);
-    };
-    const onDrop = (e: DragEvent) => {
-        e.preventDefault();
-        setOver(false);
-        if (!pickImage(e.dataTransfer.files)) setLink(e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text') || '');
+    const openDraft = (d: Draft | null, n = '') => {
+        if (draft?.id) markSeen(draft.id); // closing: comments added while it was open aren't new either
+        if (d?.id) markSeen(d.id);
+        save.reset(); remove.reset(); setDraft(d); setNote(n);
     };
 
-    const counts = useMemo(() => {
-        const c: Partial<Record<Category, number>> = {};
-        entries.forEach((e) => { c[e.category] = (c[e.category] ?? 0) + 1; });
-        return c;
-    }, [entries]);
-    const groups = useMemo(() => {
-        const list = entries.filter((e) => !filter || e.category === filter).sort((a, b) => b.date.localeCompare(a.date));
-        const g: [string, Entry[]][] = [];
-        for (const e of list) {
-            const m = fmtMonth(e.date);
-            const last = g[g.length - 1];
-            if (last?.[0] === m) last[1].push(e);
-            else g.push([m, [e]]);
+    const importJson = async (f: File) => {
+        setMsg(`Reading ${f.name}…`);
+        try {
+            const raw = JSON.parse(await f.text());
+            const rows = (Array.isArray(raw) ? raw : raw.entries ?? []).map(normalize).filter((e: Entry) => e.title);
+            // Send new rows, and rows that would fill blanks on an entry already logged (e.g. impact lines).
+            const fresh = rows.filter((r: Entry) => {
+                const match = entries.find((x) => x.id === r.id) ?? findDuplicate(entries, r);
+                return !match || fillBlanks(match, r);
+            });
+            let added = 0, updated = 0, skipped = rows.length - fresh.length, failed = 0, error = '';
+            // Chunks of up to 10 rows / ~400 KB, so screenshots don't make one call too big.
+            const chunks: Entry[][] = [];
+            for (const r of fresh) {
+                const last = chunks[chunks.length - 1];
+                const size = last ? JSON.stringify(last).length + JSON.stringify(r).length : Infinity;
+                if (!last || last.length >= 10 || size > 400_000) chunks.push([r]); else last.push(r);
+            }
+            for (const c of chunks) {
+                setMsg(`Importing ${added + updated + skipped + failed} of ${rows.length}…`);
+                try {
+                    const res = await store.importMany(c);
+                    added += res.added; updated += res.updated ?? 0; skipped += res.skipped; failed += res.failed; error ||= res.error ?? '';
+                } catch (err) {
+                    failed += c.length; error ||= errText(err, 'unknown error');
+                }
+            }
+            qc.invalidateQueries({ queryKey: ['entries'] });
+            setMsg([`Added ${added} of ${rows.length}.`, updated && `Filled in missing details on ${updated} already logged.`, skipped && `Skipped ${skipped} already logged.`,
+                failed && `${failed} failed${error ? `: ${error}` : '.'}`].filter(Boolean).join(' '));
+        } catch {
+            setMsg("That file isn't a valid achievements export.");
         }
-        return g;
-    }, [entries, filter]);
-    const thisYear = entries.filter((e) => e.date.startsWith(String(new Date().getFullYear()))).length;
+    };
+
+    const periodOptions = [...periods.map((p) => ({ label: periodLabel(p), value: p as string })), { label: 'All time', value: 'all' }];
+    const counts = (k: Category) => inScope.filter((e) => e.category === k).length;
+    const filterOptions = [
+        { label: 'All', count: inScope.length, value: 'all' as Category | 'all' | 'feedback' | 'new', icon: undefined as typeof CommentIcon | undefined },
+        ...(Object.keys(CATEGORIES) as Category[]).filter((k) => counts(k)).map((k) => ({ label: CATEGORIES[k], count: counts(k), value: k as Category | 'all' | 'feedback' | 'new', icon: CATEGORY_ICONS[k] })),
+    ];
+    const feedbackCount = inScope.filter((e) => withFeedback.has(e.id)).length;
+    if (feedbackCount) filterOptions.push({ label: 'Manager feedback', count: feedbackCount, value: 'feedback', icon: CommentIcon });
+    if (newEntryIds.size) filterOptions.push({ label: 'New', count: newEntryIds.size, value: 'new', icon: BellIcon });
 
     return (
-        <main className={theme === 'dark' ? 'at is-dark' : 'at'} onPaste={onPaste} style={{ colorScheme: theme }}>
-            <header className="at-top">
+        <main className="at">
+            <header className="at-head">
                 <div>
-                    <h1>Achievements</h1>
-                    <p className="at-mute">
-                        {entriesQ.isLoading ? 'Loading…' : entriesQ.isError ? `Could not load entries: ${entriesQ.error instanceof Error ? entriesQ.error.message : 'unknown error'}` : `${entries.length} logged · ${thisYear} this year`}
-                    </p>
+                    <div className="at-row">
+                        <Text as="h1" size="inherit" weight="bold" className="at-title">Achievements</Text>
+                        {mode === 'local' && <Badge label="Local" size="sm" title="Saved to data/*.json on this laptop" />}
+                        {managerView && <Badge label="Manager view" size="sm" />}
+                    </div>
+                    <Text size="sm" variant="secondary">
+                        {entriesQ.isLoading ? 'Loading…' : entriesQ.isError ? `Could not load entries: ${errText(entriesQ.error, 'unknown error')}`
+                            : [`${inScope.length} logged in ${periodName}`, period !== 'all' && `${entries.length} all time`,
+                                commentsEnabled && withFeedback.size > 0 && `${withFeedback.size} with manager feedback`].filter(Boolean).join(' · ')}
+                    </Text>
                 </div>
-                {mode === 'local' && <span className="at-badge" title="Saved to data/entries.json">Local</span>}
+                <div style={{ minWidth: 220 }}>
+                    <Select
+                        options={periodOptions}
+                        value={periodOptions.find((o) => o.value === period)}
+                        onChange={(o: unknown) => { const v = (o as { value?: string } | null)?.value; if (v) setHash({ period: v === currentPeriod() ? undefined : v }); }}
+                        clearable={false}
+                        searchable={false}
+                        isFullWidth
+                        aria-label="Performance period"
+                    />
+                </div>
             </header>
 
-            <section
-                className={'at-drop' + (over ? ' is-over' : '')}
-                onDragOver={(e) => { e.preventDefault(); setOver(true); }}
-                onDragLeave={() => setOver(false)}
-                onDrop={onDrop}
-            >
-                <form className="at-intake" onSubmit={(e) => { e.preventDefault(); if (link.trim() || shot) fill.mutate(); }}>
-                    <label className="at-intake-link">
-                        <span className="at-intake-label">Link</span>
-                        <input
-                            id="link"
-                            type="url"
-                            value={link}
-                            onChange={(e) => setLink(e.target.value)}
-                            placeholder="https://… (course, badge, ticket, Slack message)"
-                        />
-                    </label>
-                    <div className="at-intake-shot">
-                        <span className="at-intake-label">Screenshot</span>
-                        {shot ? (
-                            <span className="at-thumb">
-                                <img src={shot} alt="Screenshot to attach" />
-                                <button type="button" className="at-link" onClick={() => setShot('')}>Remove</button>
-                            </span>
-                        ) : (
-                            <label className="at-shot-slot">
-                                Paste, drop or <span className="at-link">choose</span>
-                                <input type="file" accept="image/*" hidden onChange={(e) => { pickImage(e.target.files); e.target.value = ''; }} />
-                            </label>
-                        )}
+
+            {isViewer ? (
+                <MessageBox marginBottom="md">
+                    Manager view: browse the timeline and the review summary, and open any entry to comment or endorse it. Entries can only be changed by their owner.
+                </MessageBox>
+            ) : hash.view === 'manager' && (
+                <MessageBox marginBottom="md" isDismissible onDismiss={() => setHash({ view: undefined })}>
+                    Preview of what your manager sees. They get this view automatically: with Viewer access on the entries Datastore they can't add or edit, only comment and endorse.
+                </MessageBox>
+            )}
+
+            {newComments.length > 0 && !managerView && (
+                <div className="at-newbar">
+                    <div className="at-spread">
+                        <Text size="sm"><strong>{newComments.length} new from your manager:</strong>{' '}
+                            {newComments.filter((c) => c.text).length} comment{newComments.filter((c) => c.text).length === 1 ? '' : 's'}
+                            {newComments.some((c) => c.reaction) ? ` and ${newComments.filter((c) => c.reaction).length} endorsement${newComments.filter((c) => c.reaction).length === 1 ? '' : 's'}` : ''} on {newEntryIds.size} entr{newEntryIds.size === 1 ? 'y' : 'ies'} since you last looked.
+                        </Text>
+                        <div className="at-row">
+                            <Button size="sm" isPrimary label="Show them" onClick={() => { setHash({ tab: undefined }); setFilter('new'); }} />
+                            <Button size="sm" isNaked label="Mark all read" onClick={() => { markAllSeen(); if (filter === 'new') setFilter('all'); }} />
+                        </div>
                     </div>
-                    <button className="at-btn is-primary" disabled={fill.isPending || (!link.trim() && !shot)}>
-                        {fill.isPending ? 'Reading…' : <><span aria-hidden="true">🐶</span> Fill with Bits</>}
-                    </button>
-                </form>
-                <div className="at-hint">
-                    <span>Add a link, a screenshot, or both. Both are saved with the entry.</span>
-                    <button className="at-link" onClick={() => { setMsg(''); openDraft({ image: shot, link: safeLink(link.trim()), isNew: true }); setShot(''); setLink(''); }}>Add manually</button>
                 </div>
-                {msg && <div className="at-note">{msg}</div>}
-            </section>
+            )}
+            {!readOnly && (
+                <>
+                    <QuickAdd entries={entries} onDraft={(d, n) => openDraft(d, n)}>
+                        <CredlySync />
+                    </QuickAdd>
+                </>
+            )}
+            {msg && <MessageBox marginTop="sm" isDismissible onDismiss={() => setMsg('')}>{msg}</MessageBox>}
+
+            <ProminentTabList<Tab>
+                marginTop="xl"
+                tabs={TABS}
+                impact="low"
+                selectedTab={tab}
+                onTabChange={(t) => setHash({ tab: t === 'timeline' ? undefined : t })}
+            />
+
+            {tab === 'timeline' ? (
+                <>
+                    {inScope.length > 0 && (
+                        <div className="at-chips" role="group" aria-label="Filter">
+                            {filterOptions.map((o) => (
+                                <Button key={o.value} size="sm" isBorderless={filter !== o.value} icon={o.icon} onClick={() => setFilter(o.value)}
+                                    label={`${o.label} ${o.count}`} ariaAttrs={{ 'aria-pressed': filter === o.value }} />
+                            ))}
+                        </div>
+                    )}
+                    <EntryList
+                        entries={shown}
+                        comments={comments}
+                        newEntryIds={newEntryIds}
+                        emptyText={entries.length ? `Nothing logged for ${periodName}.` : 'Paste a link, some text or a screenshot above, or sync your Credly badges.'}
+                        onOpen={(e) => openDraft({ ...e, isNew: false })}
+                        onView={(image, title) => setViewing({ image, title })}
+                    />
+                </>
+            ) : (
+                <ReviewSummary label={periodName} slug={period} entries={inScope} comments={comments} onOpen={(e) => openDraft({ ...e, isNew: false })} />
+            )}
+
+            <HorizontalSeparator marginTop="xl" marginBottom="md" />
+            <footer className="at-row">
+                <Text size="sm" variant="secondary">Export:</Text>
+                <Button size="sm" isNaked onClick={() => download(`achievements-${today()}.csv`, toCSV(entries), 'text/csv')} label="CSV" />
+                <Button size="sm" isNaked onClick={() => download(`achievements-${today()}.json`, JSON.stringify(entries, null, 2), 'application/json')} label="JSON backup (with screenshots)" />
+                {!readOnly && (
+                    <>
+                        <Button size="sm" isNaked onClick={() => importRef.current?.click()} label="Import JSON" />
+                        <input ref={importRef} type="file" accept=".json,application/json" hidden
+                            onChange={(ev) => { const f = ev.target.files?.[0]; ev.target.value = ''; if (f) importJson(f); }} />
+                    </>
+                )}
+                <span style={{ flex: 1 }} />
+                {!isViewer && (
+                    <Button size="sm" isNaked onClick={() => setHash({ view: hash.view === 'manager' ? undefined : 'manager' })} label={hash.view === 'manager' ? 'Exit manager view' : 'Preview manager view'} />
+                )}
+            </footer>
 
             {draft && (
-                <EntryForm
+                <EntryFormModal
                     key={draft.id ?? 'new'}
                     draft={draft}
+                    note={note}
+                    readOnly={readOnly}
+                    comments={commentsEnabled ? comments : null}
                     saving={save.isPending}
                     error={save.error ? errText(save.error, 'Could not save.') : remove.error ? `Delete failed: ${errText(remove.error, 'unknown error')}` : ''}
                     onSave={(e) => save.mutate(e)}
                     onDelete={draft.id ? () => remove.mutate(draft.id!) : undefined}
-                    onCancel={() => { openDraft(null); setMsg(''); }}
-                    onView={(e) => setViewing(e)}
+                    onClose={() => openDraft(null)}
+                    onView={(image, title) => setViewing({ image, title })}
                 />
             )}
-
-            {entries.length > 0 && (
-                <div className="at-chips">
-                    <button aria-pressed={!filter} onClick={() => setFilter('')}>All <em>{entries.length}</em></button>
-                    {(Object.keys(CATEGORIES) as Category[]).filter((k) => counts[k]).map((k) => (
-                        <button key={k} aria-pressed={filter === k} onClick={() => setFilter(k)}>
-                            <CategoryIcon category={k} size="sm" />{CATEGORIES[k]} <em>{counts[k]}</em>
-                        </button>
-                    ))}
-                </div>
+            {viewing && (
+                <Modal isOpen onClose={() => setViewing(null)} title={viewing.title || 'Screenshot'} size="lg">
+                    <img className="at-shot-full" src={viewing.image} alt={`Screenshot for ${viewing.title}`} />
+                </Modal>
             )}
-
-            {!entriesQ.isLoading && entries.length === 0 && (
-                <div className="at-empty">No achievements yet. Paste a link or drop a screenshot above.</div>
-            )}
-            {groups.map(([month, list]) => (
-                <section key={month}>
-                    <div className="at-month">{month}</div>
-                    {list.map((e) => (
-                        <div
-                            key={e.id}
-                            className="at-item"
-                            role="button"
-                            tabIndex={0}
-                            title="Edit"
-                            onClick={() => openDraft({ ...e, isNew: false })}
-                            onKeyDown={(ev) => { if (ev.key === 'Enter' && ev.target === ev.currentTarget) openDraft({ ...e, isNew: false }); }}
-                        >
-                            <CategoryIcon category={e.category} />
-                            <span className="at-item-main">
-                                <span className="at-item-title">{e.title}</span>
-                                <span className="at-mute">{[CATEGORIES[e.category], e.source].filter(Boolean).join(' · ')}</span>
-                            </span>
-                            <span className="at-item-side">
-                                {e.image && (
-                                    <button className="at-shot" title="View screenshot" onClick={(ev) => { ev.stopPropagation(); setViewing(e); }}>
-                                        <img src={e.image} alt={`Screenshot for ${e.title}`} />
-                                    </button>
-                                )}
-                                {safeLink(e.link) && (
-                                    <a className="at-open" href={safeLink(e.link)} target="_blank" rel="noopener noreferrer" title={e.link} onClick={(ev) => ev.stopPropagation()}>
-                                        Open ↗
-                                    </a>
-                                )}
-                                <span className="at-mute at-nowrap">{fmtDay(e.date)}</span>
-                            </span>
-                        </div>
-                    ))}
-                </section>
-            ))}
-
-            <footer className="at-foot">
-                <span>Export:</span>
-                <button className="at-link" onClick={() => download(`achievements-${today()}.csv`, toCSV(entries), 'text/csv')}>CSV for Datadog Datastore</button>
-                <button className="at-link" onClick={() => download(`achievements-${today()}.json`, JSON.stringify(entries, null, 2), 'application/json')}>JSON backup (with screenshots)</button>
-                <label className="at-link">
-                    Import JSON
-                    <input
-                        type="file"
-                        accept=".json,application/json"
-                        hidden
-                        onChange={async (ev) => {
-                            const f = ev.target.files?.[0];
-                            ev.target.value = '';
-                            if (!f) return;
-                            setMsg(`Reading ${f.name}…`);
-                            try {
-                                const raw = JSON.parse(await f.text());
-                                const rows = (Array.isArray(raw) ? raw : raw.entries ?? []).map(normalize).filter((e: Entry) => e.title);
-                                const fresh = rows.filter((r: Entry) => !entries.some((x) => x.id === r.id) && !findDuplicate(entries, r));
-                                let added = 0, skipped = rows.length - fresh.length, failed = 0, error = '';
-                                // Chunks of up to 10 rows / ~400 KB, so screenshots don't make one call too big.
-                                const chunks: Entry[][] = [];
-                                for (const r of fresh) {
-                                    const last = chunks[chunks.length - 1];
-                                    const size = last ? JSON.stringify(last).length + JSON.stringify(r).length : Infinity;
-                                    if (!last || last.length >= 10 || size > 400_000) chunks.push([r]); else last.push(r);
-                                }
-                                for (const c of chunks) {
-                                    setMsg(`Importing ${added + skipped + failed} of ${rows.length}…`);
-                                    try {
-                                        const res = await store.importMany(c);
-                                        added += res.added; skipped += res.skipped; failed += res.failed; error ||= res.error ?? '';
-                                    } catch (err) {
-                                        failed += c.length; error ||= err instanceof Error ? err.message : String(err);
-                                    }
-                                }
-                                qc.invalidateQueries({ queryKey: ['entries'] });
-                                setMsg([`Imported ${added} of ${rows.length}.`, skipped && `Skipped ${skipped} already logged.`,
-                                    failed && `${failed} failed${error ? `: ${error}` : '.'}`].filter(Boolean).join(' '));
-                            } catch {
-                                setMsg("That file isn't a valid achievements export.");
-                            }
-                        }}
-                    />
-                </label>
-            </footer>
-
-            {viewing?.image && <Lightbox entry={viewing} onClose={() => setViewing(null)} />}
         </main>
-    );
-}
-
-function Lightbox({ entry, onClose }: { entry: Entry; onClose: () => void }) {
-    useEffect(() => {
-        const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-        window.addEventListener('keydown', k);
-        return () => window.removeEventListener('keydown', k);
-    }, [onClose]);
-    return (
-        <div className="at-lightbox" role="dialog" aria-label={`Screenshot for ${entry.title}`} onClick={onClose}>
-            <figure onClick={(e) => e.stopPropagation()}>
-                <img src={entry.image} alt={`Screenshot for ${entry.title}`} />
-                <figcaption>
-                    <span>{entry.title}</span>
-                    <span className="at-row">
-                        {safeLink(entry.link) && <a className="at-btn" href={safeLink(entry.link)} target="_blank" rel="noopener noreferrer">Open link ↗</a>}
-                        <button className="at-btn" onClick={onClose}>Close</button>
-                    </span>
-                </figcaption>
-            </figure>
-        </div>
-    );
-}
-
-function EntryForm(props: {
-    draft: Draft;
-    saving: boolean;
-    error: string;
-    onSave: (e: Partial<Entry>) => void;
-    onDelete?: () => void;
-    onCancel: () => void;
-    onView: (e: Entry) => void;
-}) {
-    const { draft } = props;
-    const [f, setF] = useState({
-        title: draft.title ?? '',
-        category: (draft.category ?? 'learning') as Category,
-        date: draft.date ?? today(),
-        source: draft.source ?? '',
-        link: draft.link ?? '',
-        notes: draft.notes ?? '',
-        image: draft.image ?? '',
-    });
-    const [sure, setSure] = useState(false);
-    const [imgErr, setImgErr] = useState('');
-    const [over, setOver] = useState(false);
-    const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
-    const addImage = (files: FileList | File[] | null | undefined) => {
-        const file = firstImage(files);
-        if (!file) return false;
-        compressImage(file).then((image) => { setF((p) => ({ ...p, image })); setImgErr(''); }, (e) => setImgErr(e.message));
-        return true;
-    };
-    const submit = (e: FormEvent) => {
-        e.preventDefault();
-        props.onSave({ ...draft, ...f, id: draft.id });
-    };
-    const link = safeLink(f.link);
-
-    return (
-        <form
-            className="at-form"
-            onSubmit={submit}
-            onKeyDown={(e) => e.key === 'Escape' && props.onCancel()}
-            onPaste={(e) => { if (addImage(e.clipboardData?.files)) e.preventDefault(); }}
-        >
-            <label className="full">Achievement *<input id="e-title" required autoFocus value={f.title} onChange={set('title')} placeholder="e.g. Datadog Fundamentals certification" /></label>
-            <label>Type
-                <span className="at-form-type">
-                    <CategoryIcon category={f.category} />
-                    <select id="e-cat" value={f.category} onChange={set('category')}>
-                        {(Object.keys(CATEGORIES) as Category[]).map((k) => <option key={k} value={k}>{CATEGORIES[k]}</option>)}
-                    </select>
-                </span>
-            </label>
-            <label>Date *<input id="e-date" type="date" required value={f.date} onChange={set('date')} /></label>
-            <label>From / issuer<input id="e-src" value={f.source} onChange={set('source')} placeholder="Credly, Bits of Learning, customer…" /></label>
-            <label>Link<input id="e-link" type="url" value={f.link} onChange={set('link')} placeholder="https://… (course, badge, ticket)" /></label>
-            <label className="full">Notes<textarea id="e-notes" value={f.notes} onChange={set('notes')} placeholder="What it was and why it mattered" /></label>
-            <div className="full at-form-shot">
-                <span className="at-intake-label">Screenshot</span>
-                {f.image ? (
-                    <span className="at-form-shot-row">
-                        <button type="button" className="at-shot is-lg" title="View full size" onClick={() => props.onView(normalize({ ...draft, ...f }))}>
-                            <img src={f.image} alt="Screenshot" />
-                        </button>
-                        <label className="at-link">
-                            Replace
-                            <input type="file" accept="image/*" hidden onChange={(e) => { addImage(e.target.files); e.target.value = ''; }} />
-                        </label>
-                        <button type="button" className="at-link" onClick={() => setF({ ...f, image: '' })}>Remove</button>
-                    </span>
-                ) : (
-                    <label
-                        className={over ? 'at-shot-slot is-wide is-over' : 'at-shot-slot is-wide'}
-                        onDragOver={(e) => { e.preventDefault(); setOver(true); }}
-                        onDragLeave={() => setOver(false)}
-                        onDrop={(e) => { e.preventDefault(); setOver(false); addImage(e.dataTransfer.files); }}
-                    >
-                        Add a screenshot: paste, drop or <span className="at-link">choose</span>
-                        <input type="file" accept="image/*" hidden onChange={(e) => { addImage(e.target.files); e.target.value = ''; }} />
-                    </label>
-                )}
-                {imgErr && <span className="at-mute">{imgErr}</span>}
-            </div>
-            {props.error && <div className="full at-form-error" role="alert">{props.error}</div>}
-            <div className="at-form-ft">
-                <div className="at-row">
-                    {props.onDelete && (
-                        <button type="button" className="at-btn is-danger" onClick={() => (sure ? props.onDelete!() : setSure(true))}>
-                            {sure ? 'Click again to delete' : 'Delete'}
-                        </button>
-                    )}
-                    {link && <a className="at-btn" href={link} target="_blank" rel="noopener noreferrer">Open link ↗</a>}
-                </div>
-                <div className="at-row">
-                    <button type="button" className="at-btn" onClick={props.onCancel}>Cancel</button>
-                    <button className="at-btn is-primary" disabled={props.saving}>{draft.isNew ? 'Save' : 'Update'}</button>
-                </div>
-            </div>
-        </form>
     );
 }
 
