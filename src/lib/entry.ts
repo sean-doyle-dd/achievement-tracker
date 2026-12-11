@@ -7,6 +7,7 @@ export type Entry = {
     source: string; // issuer or who it came from
     link: string;
     notes: string;
+    impact: string; // one line: why it mattered (feeds the review summary)
     image: string; // screenshot as a compressed data:image URL, or ''
     created_at: string;
     updated_at: string;
@@ -34,7 +35,7 @@ const IMAGE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 /** CSV columns. The screenshot is left out: it's too big for a spreadsheet cell. */
 export const COLUMNS: (keyof Entry)[] = [
-    'id', 'category', 'title', 'date', 'source', 'link', 'notes', 'created_at', 'updated_at',
+    'id', 'category', 'title', 'date', 'source', 'link', 'notes', 'impact', 'created_at', 'updated_at',
 ];
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -55,6 +56,7 @@ export function normalize(raw: Record<string, unknown>): Entry {
         source: str(raw.source, 200),
         link: /^https:\/\//i.test(link) ? link : '',
         notes: str(raw.notes),
+        impact: str(raw.impact, 300),
         image,
         created_at: str(raw.created_at) || now,
         updated_at: str(raw.updated_at) || now,
@@ -84,4 +86,57 @@ export const duplicateMessage = (d: Entry) => `Already logged: "${d.title}" (${d
 export function toCSV(entries: Entry[]): string {
     const cell = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
     return [COLUMNS.join(','), ...entries.map((e) => COLUMNS.map((c) => cell(String(e[c] ?? ''))).join(','))].join('\n') + '\n';
+}
+
+/** Reserved Datastore row ids that hold app data, not achievements. */
+export const SETTINGS_ID = '__settings';
+export const isReservedId = (id: unknown) => typeof id === 'string' && id.startsWith('__');
+
+export type Settings = { credlyUser: string };
+export const normalizeSettings = (raw: Record<string, unknown> | undefined): Settings => ({
+    credlyUser: str(raw?.credly_user ?? raw?.credlyUser, 100).replace(/[^A-Za-z0-9._-]/g, ''),
+});
+
+/** A manager (or your own) comment on an entry. Lives in its own Datastore so a manager can write it. */
+export type Comment = { id: string; entry_id: string; text: string; reaction: '' | 'thumbsup'; created_at: string };
+
+export function normalizeComment(raw: Record<string, unknown>): Comment {
+    return {
+        id: str(raw.id, 100) || crypto.randomUUID(),
+        entry_id: str(raw.entry_id, 100),
+        text: str(raw.text, 1000),
+        reaction: raw.reaction === 'thumbsup' ? 'thumbsup' : '',
+        created_at: str(raw.created_at) || new Date().toISOString(),
+    };
+}
+
+/** Plain-text/Markdown summary of a set of entries, grouped by category, for pasting into a review doc. */
+export function toReviewMarkdown(title: string, entries: Entry[], comments: Comment[] = []): string {
+    const out = [`# ${title}`, ''];
+    for (const k of Object.keys(CATEGORIES) as Category[]) {
+        const list = entries.filter((e) => e.category === k).sort((a, b) => a.date.localeCompare(b.date));
+        if (!list.length) continue;
+        out.push(`## ${CATEGORIES[k]} (${list.length})`);
+        for (const e of list) {
+            const bits = [e.source, e.date].filter(Boolean).join(', ');
+            out.push(`- **${e.title}**${bits ? ` (${bits})` : ''}${e.link ? ` [link](${e.link})` : ''}`);
+            if (e.impact) out.push(`  - Impact: ${e.impact}`);
+            for (const c of comments.filter((c) => c.entry_id === e.id && c.text)) out.push(`  - Manager: ${c.text}`);
+        }
+        out.push('');
+    }
+    return out.join('\n');
+}
+
+/** Fields Import may fill on an entry that's already logged. It only fills blanks, never overwrites. */
+const FILLABLE = ['impact', 'notes', 'source', 'link', 'image'] as const;
+
+/** The existing entry with its empty fields filled from `incoming`, or null if nothing would change. */
+export function fillBlanks(existing: Entry, incoming: Entry): Entry | null {
+    const out = { ...existing };
+    let changed = false;
+    for (const k of FILLABLE) {
+        if (!existing[k] && incoming[k]) { out[k] = incoming[k]; changed = true; }
+    }
+    return changed ? out : null;
 }

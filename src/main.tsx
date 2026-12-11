@@ -9,8 +9,11 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 
 const queryClient = new QueryClient();
-// DRUIDS starts dark; the app itself is always dark (see App.tsx).
-const osTheme = 'dark';
+// First paint only: once Datadog sends its theme input, DRUIDS follows Datadog's light/dark setting.
+// On the laptop there is no Datadog input, so use the OS setting (or ?theme=light / ?theme=dark to test).
+const forced = new URLSearchParams(window.location.search).get('theme');
+const osTheme = forced === 'light' || forced === 'dark' ? forced
+    : window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 const appRoot = document.getElementById('app');
 if (appRoot) {
     createRoot(appRoot).render(

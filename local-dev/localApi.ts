@@ -10,10 +10,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Plugin } from 'vite';
 
-import { duplicateMessage, type Entry, findDuplicate, MAX_ROW_CHARS, normalize } from '../src/lib/entry';
+import { CREDLY_USER, type CredlyPage, credlyToEntries, credlyUrl } from '../src/lib/credly';
+import { type Comment, duplicateMessage, type Entry, fillBlanks, findDuplicate, isReservedId, MAX_ROW_CHARS, normalize, normalizeComment, normalizeSettings, type Settings } from '../src/lib/entry';
 import { buildPrompt, type ExtractInput, SCHEMA } from '../src/lib/extractRequest';
 
 const FILE = path.resolve(__dirname, '../data/entries.json');
+const COMMENTS_FILE = path.resolve(__dirname, '../data/comments.json');
+const SETTINGS_FILE = path.resolve(__dirname, '../data/settings.json');
 const TIMEOUT_MS = 120_000;
 // Variables a parent Claude Code session sets; a nested `claude -p` that inherits them can attach to it.
 const PARENT_VARS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION',
@@ -31,10 +34,49 @@ async function load(): Promise<Entry[]> {
         return [];
     }
 }
-async function store(entries: Entry[]) {
-    await mkdir(path.dirname(FILE), { recursive: true });
-    await writeFile(FILE + '.tmp', JSON.stringify(entries, null, 2));
-    await rename(FILE + '.tmp', FILE); // atomic replace
+async function writeJson(file: string, data: unknown) {
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file + '.tmp', JSON.stringify(data, null, 2));
+    await rename(file + '.tmp', file); // atomic replace
+}
+const store = (entries: Entry[]) => writeJson(FILE, entries);
+async function readJson<T>(file: string, fallback: T): Promise<T> {
+    try { return JSON.parse(await readFile(file, 'utf8')) as T; } catch { return fallback; }
+}
+const loadComments = async () => (await readJson<Record<string, unknown>[]>(COMMENTS_FILE, [])).map(normalizeComment);
+const loadSettings = async (): Promise<Settings> => normalizeSettings(await readJson(SETTINGS_FILE, {}));
+
+/** Same rules as importEntries in entries.backend.ts: skip duplicates, fail rows that can't be stored. */
+async function importRows(raw: Record<string, unknown>[]) {
+    const seen = await load();
+    let added = 0, updated = 0, skipped = 0, failed = 0;
+    for (const r of raw) {
+        const e = normalize({ ...r, updated_at: (r.updated_at as string) || new Date().toISOString() });
+        if (!e.title || isReservedId(e.id) || JSON.stringify(e).length > MAX_ROW_CHARS) { failed++; continue; }
+        const match = seen.find((x) => x.id === e.id) ?? findDuplicate(seen, e);
+        if (!match) { seen.push(e); added++; continue; }
+        const filled = fillBlanks(match, e);
+        if (!filled) { skipped++; continue; }
+        Object.assign(match, filled, { updated_at: new Date().toISOString() });
+        updated++;
+    }
+    if (added || updated) await store(seen);
+    return { added, updated, skipped, failed };
+}
+
+/** Laptop-only Credly read. In Datadog the same feed is read through the HTTP action (entries.backend.ts). */
+async function syncCredlyLocal(user: string) {
+    const name = (user || (await loadSettings()).credlyUser).trim();
+    if (!CREDLY_USER.test(name)) throw new HttpError(400, 'Set your Credly username first (the part after credly.com/users/).');
+    const found: Entry[] = [];
+    for (let page = 1; page <= 10; page++) {
+        const r = await fetch(credlyUrl(name, page), { headers: { accept: 'application/json' } });
+        if (!r.ok) throw new HttpError(502, r.status === 404 ? `No public Credly profile called "${name}".` : `Credly returned ${r.status}.`);
+        const body = (await r.json()) as CredlyPage;
+        found.push(...credlyToEntries(body));
+        if (page >= (body.metadata?.total_pages ?? 1)) break;
+    }
+    return { ...(await importRows(found)), found: found.length };
 }
 async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
     let s = '';
@@ -53,7 +95,7 @@ let workdir: Promise<string> | null = null;
 async function extractWithCli(input: ExtractInput): Promise<Record<string, unknown>> {
     workdir ??= mkdtemp(path.join(tmpdir(), 'achievements-claude-'));
     const cwd = await workdir;
-    const tools = input.url ? 'WebFetch' : '';
+    const tools = input.url && !input.text ? 'WebFetch' : ''; // pasted text replaces fetching a sign-in page
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
         '--model', 'claude-opus-5-5', '--effort', 'low', '--json-schema', JSON.stringify(SCHEMA),
         '--tools', tools, ...(tools ? ['--allowedTools', tools] : []),
@@ -124,6 +166,33 @@ export function localApi(): Plugin {
                     if (url.startsWith('/entries/') && req.method === 'DELETE') {
                         const id = decodeURIComponent(url.slice('/entries/'.length));
                         await store((await load()).filter((x) => x.id !== id));
+                        return send(res, 200, { ok: true });
+                    }
+                    if (url === '/import' && req.method === 'POST') {
+                        const rows = await body(req);
+                        if (!Array.isArray(rows)) return send(res, 400, { error: 'Expected a list of entries' });
+                        return send(res, 200, await importRows(rows));
+                    }
+                    if (url === '/settings' && req.method === 'GET') return send(res, 200, await loadSettings());
+                    if (url === '/settings' && req.method === 'PUT') {
+                        const s = normalizeSettings(await body(req));
+                        await writeJson(SETTINGS_FILE, s);
+                        return send(res, 200, s);
+                    }
+                    if (url === '/credly' && req.method === 'POST') {
+                        const { user } = (await body(req)) as { user?: string };
+                        return send(res, 200, await syncCredlyLocal(typeof user === 'string' ? user : ''));
+                    }
+                    if (url === '/comments' && req.method === 'GET') return send(res, 200, await loadComments());
+                    if (url === '/comments' && req.method === 'POST') {
+                        const c: Comment = normalizeComment({ ...(await body(req)), id: undefined, created_at: undefined });
+                        if (!c.entry_id || (!c.text && !c.reaction)) return send(res, 400, { error: 'Write a comment first.' });
+                        await writeJson(COMMENTS_FILE, [...(await loadComments()), c]);
+                        return send(res, 200, c);
+                    }
+                    if (url.startsWith('/comments/') && req.method === 'DELETE') {
+                        const id = decodeURIComponent(url.slice('/comments/'.length));
+                        await writeJson(COMMENTS_FILE, (await loadComments()).filter((c) => c.id !== id));
                         return send(res, 200, { ok: true });
                     }
                     if (url === '/extract' && req.method === 'POST') {

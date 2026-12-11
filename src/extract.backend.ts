@@ -26,15 +26,18 @@ function parseFinal(v: unknown): Record<string, unknown> {
 
 export async function extractEntry(input: ExtractInput) {
     if (input.url && !/^https:\/\//i.test(input.url)) throw new Error('Links must start with https://');
-    if (!input.url) throw new Error("Bits can't read screenshots yet. Add the details yourself; the screenshot is kept.");
+    const text = typeof input.text === 'string' ? input.text.trim() : '';
+    if (!input.url && !text) throw new Error("Bits can't read screenshots yet. Add the details yourself; the screenshot is kept.");
     if (!BITS_AGENT_ID) throw new Error('Fill with Bits is not set up yet (BITS_AGENT_ID). Add the details yourself.');
     const res = await customAgentExecute({
         inputs: {
             customAgentId: BITS_AGENT_ID,
-            userPrompt: `${buildPrompt({ url: input.url }, today())}\nOpen the link with your HTTP tool and read the page before answering. Reply with only the JSON object.`,
+            userPrompt: `${buildPrompt({ url: input.url, text, purpose: input.purpose === 'impact' ? 'impact' : undefined }, today())}\n${text
+                ? "Use the pasted text; don't open the link."
+                : 'Open the link with your HTTP tool and read the page before answering.'} Reply with only the JSON object.`,
             outputSchema: SCHEMA,
         },
     });
     if (res.status === 'error') throw new Error(res.errorMessage || 'Bits could not read that link.');
-    return normalize({ ...parseFinal(res.finalResponse), link: input.url });
+    return normalize({ ...parseFinal(res.finalResponse), link: input.url ?? '' });
 }
