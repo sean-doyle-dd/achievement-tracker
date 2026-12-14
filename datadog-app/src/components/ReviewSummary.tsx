@@ -9,14 +9,16 @@ import { useState } from 'react';
 
 import { CategoryIcon } from '../CategoryIcon';
 import { CATEGORIES, type Category, type Comment, type Entry, toReviewMarkdown } from '../lib/entry';
+import { topHighlights } from '../lib/highlights';
 import { download, fmtDay } from '../lib/ui';
+import { ReviewWrapped } from './ReviewWrapped';
 
 /** Everything in one performance period, grouped by type, ready to paste into a self-review. */
 export function ReviewSummary(props: { label: string; slug: string; entries: Entry[]; comments: Comment[]; onOpen: (e: Entry) => void }) {
     const { entries, comments } = props;
     const [copied, setCopied] = useState(false);
     const title = `Achievements, ${props.label}`;
-    const md = toReviewMarkdown(title, entries, comments);
+    const md = toReviewMarkdown(title, entries, comments, topHighlights(entries, comments, 5).map((h) => h.entry));
     const missingImpact = entries.filter((e) => !e.impact).length;
     const cats = (Object.keys(CATEGORIES) as Category[]).filter((k) => entries.some((e) => e.category === k));
     const endorsed = new Set(comments.filter((c) => c.reaction === 'thumbsup').map((c) => c.entry_id));
@@ -42,6 +44,8 @@ export function ReviewSummary(props: { label: string; slug: string; entries: Ent
                     <Button size="sm" icon={DownloadIcon} onClick={() => download(`review-${props.slug}.md`, md, 'text/markdown')} label="Download" />
                 </div>
             </div>
+            <ReviewWrapped label={props.label} entries={entries} comments={comments} onOpen={props.onOpen} />
+            <Text as="h2" size="lg" weight="bold" className="at-wr-h">Everything, by type</Text>
             <div className="at-rv-stats">
                 <div className="at-rv-total"><Text size="xl" weight="bold">{entries.length}</Text><Text variant="secondary">achievements</Text></div>
                 <div className="at-rv-chips">

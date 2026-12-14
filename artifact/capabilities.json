@@ -1,0 +1,44 @@
+{
+  "db": {
+    "rules": [
+      {
+        "path": "entries",
+        "read": "view",
+        "write": "owner"
+      }
+    ]
+  },
+  "user": {
+    "scopes": [
+      "profile"
+    ]
+  },
+  "sample": {
+    "images": true
+  },
+  "downloads": true,
+  "mcp": {
+    "servers": [
+      {
+        "server": "claude_ai_Zendesk_MCP",
+        "tools": [
+          "search_tickets"
+        ]
+      },
+      {
+        "server": "Slack",
+        "tools": [
+          "slack_read_user_profile",
+          "slack_search_public_and_private"
+        ]
+      },
+      {
+        "server": "host:slack",
+        "tools": [
+          "slack_read_user_profile",
+          "slack_search_public_and_private"
+        ]
+      }
+    ]
+  }
+}

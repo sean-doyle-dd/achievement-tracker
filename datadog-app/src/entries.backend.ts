@@ -17,7 +17,7 @@ function datastoreId() {
     return DATASTORE_ID;
 }
 
-const ENTRY_FIELDS = new Set(['id', 'category', 'title', 'date', 'source', 'link', 'notes', 'impact', 'image', 'created_at', 'updated_at', 'credly_user', 'kind']);
+const ENTRY_FIELDS = new Set(['id', 'category', 'title', 'date', 'source', 'link', 'notes', 'impact', 'highlight', 'image', 'created_at', 'updated_at', 'credly_user', 'kind']);
 
 /** The settings row: marked by its id, or by `kind` when the Datastore replaced the id with a generated key. */
 const isSettingsRow = (raw: Record<string, unknown>) => isReservedId(raw.id) || raw.kind === 'settings';
