@@ -32,4 +32,15 @@ The timeline, H1/H2 periods, starred highlights, the Review summary with its "Wr
 
 The Artifact version also marks new comments: the latest one shows under each achievement with a **New** tag, plus a banner and a filter, until you open it. What you've seen is tracked per person.
 
+## Give your manager access (Artifact version)
+
+1. Open your artifact on claude.ai and click **Share**.
+2. Add your manager by name or email.
+3. Set their access to **Contributor** and confirm.
+4. Send them the link. When they open it they see a **Manager view** badge and no Add or Import buttons. They can browse, comment and **Endorse**.
+
+To check what they'll see before you share, click **Preview manager view** in the page footer.
+
+Use **Contributor**, not Editor. Only you can add, edit or delete achievements whatever level you give.
+
 Each folder has its own README with setup steps. Neither version stores your entries in this repo.

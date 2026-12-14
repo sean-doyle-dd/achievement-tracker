@@ -23,7 +23,7 @@ Running the Datadog App in the main Datadog org (DDOG HQ) puts your entries in D
 
 1. In Claude Code, from this folder, ask: *"Publish `index.html` as an artifact with the capabilities in `capabilities.json`."* You get a private claude.ai link.
 2. Open it. To bring entries over from the Datadog App, use **JSON backup** there, then **Import JSON** here. It skips duplicates and fills in blank fields.
-3. Share it with your manager from the artifact's **Share** menu:
+3. Give your manager access (see [Give your manager access](#give-your-manager-access)). The access levels:
 
 | Manager's access | What they can do |
 |---|---|
@@ -32,6 +32,17 @@ Running the Datadog App in the main Datadog org (DDOG HQ) puts your entries in D
 | ~~Editor~~ | Don't use: Editors can publish new versions of the page, which could change its rules |
 
 Nobody but you can add, edit, star or delete entries: the database rule `entries: write owner` enforces it, not just the page.
+
+## Give your manager access
+
+1. Open your artifact on claude.ai and click **Share**.
+2. Add your manager by name or email.
+3. Set their access to **Contributor** and confirm.
+4. Send them the link. When they open it they see a **Manager view** badge and no Add or Import buttons. They can browse, comment and **Endorse**.
+
+To check what they'll see before you share, click **Preview manager view** in the page footer.
+
+Use **Contributor**, not Editor: Editors can publish new versions of the page, which could change its rules. Your manager must be in the same claude.ai organization.
 
 ## Files
 
