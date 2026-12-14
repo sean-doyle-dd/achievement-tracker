@@ -9,6 +9,7 @@ export type Entry = {
     notes: string;
     impact: string; // one line: why it mattered (feeds the review summary)
     image: string; // screenshot as a compressed data:image URL, or ''
+    highlight: boolean; // starred by you: always first in the review highlights
     created_at: string;
     updated_at: string;
 };
@@ -35,7 +36,7 @@ const IMAGE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 /** CSV columns. The screenshot is left out: it's too big for a spreadsheet cell. */
 export const COLUMNS: (keyof Entry)[] = [
-    'id', 'category', 'title', 'date', 'source', 'link', 'notes', 'impact', 'created_at', 'updated_at',
+    'id', 'category', 'title', 'date', 'source', 'link', 'notes', 'impact', 'highlight', 'created_at', 'updated_at',
 ];
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -58,6 +59,7 @@ export function normalize(raw: Record<string, unknown>): Entry {
         notes: str(raw.notes),
         impact: str(raw.impact, 300),
         image,
+        highlight: raw.highlight === true || raw.highlight === 'true',
         created_at: str(raw.created_at) || now,
         updated_at: str(raw.updated_at) || now,
     };
@@ -111,8 +113,13 @@ export function normalizeComment(raw: Record<string, unknown>): Comment {
 }
 
 /** Plain-text/Markdown summary of a set of entries, grouped by category, for pasting into a review doc. */
-export function toReviewMarkdown(title: string, entries: Entry[], comments: Comment[] = []): string {
+export function toReviewMarkdown(title: string, entries: Entry[], comments: Comment[] = [], highlights: Entry[] = []): string {
     const out = [`# ${title}`, ''];
+    if (highlights.length) {
+        out.push('## Highlights');
+        highlights.forEach((e, i) => out.push(`${i + 1}. **${e.title}** (${CATEGORIES[e.category]}, ${e.date})${e.impact ? `: ${e.impact}` : ''}`));
+        out.push('');
+    }
     for (const k of Object.keys(CATEGORIES) as Category[]) {
         const list = entries.filter((e) => e.category === k).sort((a, b) => a.date.localeCompare(b.date));
         if (!list.length) continue;

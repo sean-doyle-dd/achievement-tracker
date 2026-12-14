@@ -30,4 +30,4 @@ datadog-app.local.json
 data/
 
 # Personal: your entries and screenshots of them
-docs/screenshots/
+**/docs/screenshots/

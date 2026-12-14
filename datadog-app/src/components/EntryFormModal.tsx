@@ -5,6 +5,8 @@ import { Select } from '@datadog/druids/form/Select';
 import { TextArea } from '@datadog/druids/form/TextArea';
 import { AiIcon } from '@datadog/druids/icons/Ai';
 import { ExternalLinkIcon } from '@datadog/druids/icons/ExternalLink';
+import { StarEmptyIcon } from '@datadog/druids/icons/StarEmpty';
+import { StarFilledIcon } from '@datadog/druids/icons/StarFilled';
 import { TrashIcon } from '@datadog/druids/icons/Trash';
 import { HorizontalSeparator } from '@datadog/druids/layout/HorizontalSeparator';
 import { MessageBox } from '@datadog/druids/misc/MessageBox';
@@ -49,6 +51,7 @@ export function EntryFormModal(props: {
         notes: draft.notes ?? '',
         impact: draft.impact ?? '',
         image: draft.image ?? '',
+        highlight: draft.highlight ?? false,
     });
     const [sure, setSure] = useState(false);
     const qc = useQueryClient();
@@ -103,6 +106,11 @@ export function EntryFormModal(props: {
                     <Button level="danger" icon={TrashIcon} onClick={() => (sure ? props.onDelete!() : setSure(true))} label={sure ? 'Click again to delete' : 'Delete'} />
                 )}
                 {link && <Button href={link} isExternal iconRight={ExternalLinkIcon} label="Open link" />}
+                {!readOnly && (
+                    <Button icon={f.highlight ? StarFilledIcon : StarEmptyIcon} isActive={f.highlight} className={f.highlight ? 'at-star is-on' : 'at-star'}
+                        onClick={() => setF({ ...f, highlight: !f.highlight })} label={f.highlight ? 'Starred' : 'Star'}
+                        tooltip="Starred entries always come first in your review highlights" />
+                )}
             </div>
             <div className="at-row">
                 <Button onClick={close} isLoading={readOnly && postPending.isPending} label={readOnly ? (commentText.trim() ? 'Post comment & close' : 'Close') : 'Cancel'} />

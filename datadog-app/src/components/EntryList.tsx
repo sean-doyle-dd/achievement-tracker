@@ -1,5 +1,7 @@
 import { Button } from '@datadog/druids/form/Button';
 import { ExternalLinkIcon } from '@datadog/druids/icons/ExternalLink';
+import { StarEmptyIcon } from '@datadog/druids/icons/StarEmpty';
+import { StarFilledIcon } from '@datadog/druids/icons/StarFilled';
 import { ThumbsUpIcon } from '@datadog/druids/icons/ThumbsUp';
 import { TableEmptyState } from '@datadog/druids/table/TableEmptyState';
 import { Text } from '@datadog/druids/typography/Text';
@@ -16,6 +18,8 @@ export function EntryList(props: {
     emptyText: string;
     onOpen: (e: Entry) => void;
     onView: (image: string, title: string) => void;
+    /** Owner only: star or unstar an entry. Viewers see the star but can't change it. */
+    onStar?: (e: Entry) => void;
 }) {
     const groups: [string, Entry[]][] = [];
     for (const e of [...props.entries].sort((a, b) => b.date.localeCompare(a.date))) {
@@ -59,6 +63,13 @@ export function EntryList(props: {
                                 <span className="at-item-side">
                                     {!latest && props.newEntryIds?.has(e.id) && <span className="at-new">New</span>}
                                     {endorsed(e.id) && <span className="at-endorsed" title="Endorsed by your manager"><ThumbsUpIcon size="sm" title="" /></span>}
+                                    {props.onStar ? (
+                                        <span onClick={(ev) => ev.stopPropagation()}>
+                                            <Button size="sm" isBorderless icon={e.highlight ? StarFilledIcon : StarEmptyIcon} className={e.highlight ? 'at-star is-on' : 'at-star'}
+                                                onClick={() => props.onStar!(e)} ariaLabel={e.highlight ? 'Unstar' : 'Star as a highlight'}
+                                                title={e.highlight ? 'Starred: always in your review highlights' : 'Star as a highlight for your review'} />
+                                        </span>
+                                    ) : e.highlight && <span className="at-star is-on" title="Starred highlight"><StarFilledIcon size="sm" title="" /></span>}
                                     {e.image && (
                                         <button type="button" className="at-thumb at-hide-sm" title="View screenshot" onClick={(ev) => { ev.stopPropagation(); props.onView(e.image, e.title); }}>
                                             <img src={e.image} alt={`Screenshot for ${e.title}`} />

@@ -72,6 +72,13 @@ function App() {
         onSuccess: () => { qc.invalidateQueries({ queryKey: ['entries'] }); setDraft(null); },
         onError: onWriteError,
     });
+    // One-click star on a timeline row: saves just the flag, no form.
+    const star = useMutation({
+        mutationFn: (e: Entry) => store.save({ ...e, highlight: !e.highlight }),
+        onMutate: (e) => qc.setQueryData<Entry[]>(['entries'], (old) => (old ?? []).map((x) => (x.id === e.id ? { ...x, highlight: !x.highlight } : x))),
+        onSettled: () => qc.invalidateQueries({ queryKey: ['entries'] }),
+        onError: (err) => { onWriteError(err); setMsg(`Could not star: ${errText(err, 'unknown error')}`); },
+    });
     const remove = useMutation({
         mutationFn: (id: string) => store.remove(id),
         onSuccess: (_r, id) => {
@@ -220,6 +227,7 @@ function App() {
                         emptyText={entries.length ? `Nothing logged for ${periodName}.` : 'Paste a link, some text or a screenshot above, or sync your Credly badges.'}
                         onOpen={(e) => openDraft({ ...e, isNew: false })}
                         onView={(image, title) => setViewing({ image, title })}
+                        onStar={readOnly ? undefined : (e) => star.mutate(e)}
                     />
                 </>
             ) : (
