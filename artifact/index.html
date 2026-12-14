@@ -188,6 +188,7 @@ footer { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--line);
 </div>
 
 <dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
+<dialog id="nameDlg" aria-labelledby="nameTitle" style="width:min(420px,calc(100vw - 32px))"></dialog>
 <input type="file" id="fileImport" accept="application/json,.json" hidden>
 <input type="file" id="fileShot" accept="image/png,image/jpeg,image/webp" hidden>
 
@@ -346,11 +347,12 @@ const catIcon = (c, sm) => h('span', { class: `ico ${sm ? 'sm ' : ''}c-${c}`, ht
 // ---------- State ----------
 const S = {
   entries: [], comments: [], loaded: { entries: false, comments: false }, stale: false,
-  db: null, user: null, sample: null, downloads: null, me: '', isOwner: false, canWrite: null, names: {},
+  db: null, user: null, sample: null, downloads: null, me: '', isOwner: false, canWrite: null, names: {}, dn: {}, dnLoaded: false, nameAsked: false,
   preview: false, view: location.hash === '#review' ? 'review' : 'timeline', filter: 'all',
   period: (() => { try { return localStorage.getItem('at-period') || currentPeriod(); } catch { return currentPeriod(); } })(),
   draftImage: '', busy: '', msg: null, writeRefused: false,
   seen: {}, seenLoaded: false, seenRef: null, seenSaving: Promise.resolve(),
+  backup: null, backupRef: null, backupBusy: false, backupMsg: '',
 };
 // "New" = a comment or endorsement someone else left after you last opened that achievement.
 // What you've seen is yours alone: data/users/<you>/seen in the page's database (browser storage if that's unavailable).
@@ -373,7 +375,42 @@ const sorted = (l) => [...l].sort((a, b) => b.date.localeCompare(a.date) || b.cr
 const commentsFor = (id) => S.comments.filter((c) => c.entry_id === id).sort((a, b) => a.created_at.localeCompare(b.created_at));
 const say = (text, kind = '') => { S.msg = text ? { text, kind } : null; renderBanner(); };
 const errText = (e) => (e && (e.message || e.code)) || String(e);
-const whoName = (id) => (id && id === S.me) ? 'You' : (S.names[id] || (S.isOwner ? 'Manager' : 'Someone'));
+// Your own comments read "You" in your view. Everywhere else (and in "Preview manager view") they show the
+// name each person chose on first visit (names/<id>), then their claude.ai profile name.
+// "Preview manager view" acts as the manager would see it: their comments read "You", yours read your name.
+const whoName = (id) => {
+  // Comments carried over from the Datadog App have no author: they're the manager's.
+  if (!id) return S.isOwner && !S.preview ? 'Manager' : 'You';
+  if (S.preview && id !== S.me) return 'You';
+  if (id && id === S.me && !S.preview) return 'You';
+  return S.dn[id] || S.names[id] || (id && id === S.me ? 'You' : (S.isOwner ? 'Manager' : 'Someone'));
+};
+function askName(force) {
+  if (!S.db || !S.me || !canComment() || !S.dnLoaded) return;
+  if (!force) { if (S.nameAsked || S.dn[S.me]) return; try { if (localStorage.getItem('at-name-skip')) return; } catch {} }
+  S.nameAsked = true;
+  const dlg = $('nameDlg');
+  const inp = h('input', { class: 'input', id: 'f-name', maxlength: '60', placeholder: 'e.g. Alex Murphy', value: S.dn[S.me] || S.names[S.me] || '' });
+  const err = h('div', { class: 'small', style: 'color:var(--danger,#c0392b)' });
+  const saveName = async () => {
+    const name = inp.value.trim().slice(0, 60);
+    if (!name) { err.textContent = 'Type a name, or press Skip.'; return; }
+    try { await S.db.doc('names/' + S.me).set({ name, updated_at: new Date().toISOString() }); S.dn = { ...S.dn, [S.me]: name }; dlg.close(); renderAll(); }
+    catch (e) { err.textContent = 'Couldn’t save: ' + errText(e); }
+  };
+  inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); saveName(); } });
+  put(dlg, h('div', { class: 'dlg-head' }, h('h2', { id: 'nameTitle', style: 'margin:0;font-size:17px' }, 'What should we call you?')),
+    h('div', { class: 'dlg-body' },
+      h('p', { class: 'small mute', style: 'margin:0' }, S.isOwner
+        ? 'Your manager sees this name on your comments. You still see “You”.'
+        : 'This name shows on your comments and endorsements.'),
+      h('label', { class: 'field' }, h('span', {}, 'Your name'), inp), err),
+    h('div', { class: 'dlg-foot' }, h('span', { class: 'spacer' }),
+      h('button', { class: 'btn ghost', onclick: () => { try { localStorage.setItem('at-name-skip', '1'); } catch {} dlg.close(); } }, 'Skip'),
+      h('button', { class: 'btn primary', onclick: saveName }, 'Save')));
+  if (!dlg.open) dlg.showModal();
+  setTimeout(() => inp.focus(), 0);
+}
 
 // ---------- Rendering ----------
 const $ = (id) => document.getElementById(id);
@@ -566,7 +603,107 @@ function renderFooter() {
   }
   if (canEdit()) f.append(h('button', { class: 'btn ghost sm', disabled: S.busy === 'import', onclick: () => $('fileImport').click() }, S.busy === 'import' ? 'Importing…' : 'Import JSON'));
   f.append(h('span', { class: 'spacer' }));
+  if (canBackup()) {
+    const b = S.backup || {};
+    f.append(h('button', { class: 'btn ghost sm', disabled: S.backupBusy, onclick: () => runBackup('manual') }, S.backupBusy ? 'Backing up…' : 'Back up now'));
+    f.append(h('button', { class: 'btn ghost sm', onclick: openBackupSettings, title: 'Change when the weekly backup runs' },
+      `Weekly: ${DAYS[sched().day].slice(0, 3)} ${sched().time}`));
+    f.append(h('span', { class: 'xs faint', id: 'backupStatus', style: S.backupMsg && S.backupMsg.startsWith('!') ? 'color:var(--danger)' : '' },
+      S.backupMsg ? S.backupMsg.replace(/^!/, '') : b.lastAt ? `Last backup ${fmtWhen(b.lastAt)}` : 'No backup yet'));
+  }
+  if (S.me && S.db && canComment() && S.dnLoaded && !S.preview) f.append(h('button', { class: 'btn ghost sm', onclick: () => askName(true) }, S.dn[S.me] ? `Your name: ${S.dn[S.me]}` : 'Set your name'));
   if (S.isOwner) f.append(h('button', { class: 'btn ghost sm', 'aria-pressed': String(S.preview), onclick: () => { S.preview = !S.preview; renderAll(); } }, S.preview ? 'Back to your view' : 'Preview manager view'));
+}
+
+// ---------- Weekly backup to Google Drive ----------
+// The page only runs while it's open, so "weekly" means: whenever you open it (or have it open) after the
+// scheduled time, and the last backup is older than that slot, it backs up. Settings and history are yours
+// alone (data/users/<you>/backup). Each backup is a new JSON file in "Achievement Tracker backups" in your Drive.
+const DRIVE = 'Google Drive', FOLDER = 'Achievement Tracker backups';
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const canBackup = () => Boolean(S.isOwner && !S.preview && S.db && S.me);
+const sched = () => {
+  const b = S.backup || {};
+  const day = Number.isInteger(b.day) && b.day >= 0 && b.day <= 6 ? b.day : 5;
+  const time = /^\d{2}:\d{2}$/.test(b.time || '') ? b.time : '16:00';
+  return { day, time };
+};
+// Most recent scheduled moment at or before `now`, in this browser's time zone.
+function lastSlot(now = new Date()) {
+  const { day, time } = sched(); const [hh, mm] = time.split(':').map(Number);
+  const d = new Date(now); d.setHours(hh, mm, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() - day + 7) % 7));
+  if (d > now) d.setDate(d.getDate() - 7);
+  return d;
+}
+const nextSlot = () => { const d = lastSlot(); d.setDate(d.getDate() + 7); return d; };
+const fmtWhen = (iso) => { try { return new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch { return iso; } };
+const payloadOf = (r) => { const p = r && r.payload && typeof r.payload === 'object' ? r.payload : {}; return p.result && typeof p.result === 'object' ? p.result : p; };
+async function saveBackupDoc(patch) {
+  S.backup = { ...(S.backup || {}), ...patch };
+  if (S.backupRef) await S.backupRef.set(S.backup).catch((e) => console.error('[at] backup doc', e));
+}
+async function driveFolder() {
+  if (S.backup?.folderId) return S.backup.folderId;
+  const q = `title = '${FOLDER}' and mimeType = 'application/vnd.google-apps.folder' and owner = 'me' and trashed = false`;
+  const found = payloadOf(await S.mcp.callTool(DRIVE, 'search_files', { query: q, excludeContentSnippets: true, pageSize: 5 }));
+  let id = (found.files || [])[0]?.id;
+  if (!id) id = payloadOf(await S.mcp.callTool(DRIVE, 'create_file', { title: FOLDER, contentMimeType: 'application/vnd.google-apps.folder' })).id;
+  if (!id) throw new Error('Couldn’t find or create the Drive folder');
+  await saveBackupDoc({ folderId: id });
+  return id;
+}
+async function runBackup(kind) {
+  if (!canBackup() || S.backupBusy) return;
+  if (!S.mcp) { S.backupMsg = '!Backup needs the Google Drive connector (claude.ai Settings → Connectors)'; renderFooter(); return; }
+  if (!S.loaded.entries || !S.loaded.comments || S.stale) { if (kind === 'manual') { S.backupMsg = '!Still loading, try again in a moment'; renderFooter(); } return; }
+  S.backupBusy = true; S.backupMsg = ''; renderFooter();
+  const now = new Date();
+  const body = JSON.stringify({ app: 'achievement-tracker', version: 1, exported_at: now.toISOString(), kind,
+    entries: S.entries, comments: S.comments, names: S.dn }, null, 2);
+  const stamp = now.toISOString().slice(0, 16).replace('T', '_').replace(':', '');
+  const create = async (parentId) => payloadOf(await S.mcp.callTool(DRIVE, 'create_file', { title: `achievements-${stamp}.json`, parentId,
+    textContent: body, contentMimeType: 'application/json', disableConversionToGoogleType: true }));
+  try {
+    let file;
+    try { file = await create(await driveFolder()); }
+    catch (e) { await saveBackupDoc({ folderId: '' }); file = await create(await driveFolder()); } // folder deleted or moved: find or make it again
+    await saveBackupDoc({ lastAt: now.toISOString(), lastFile: file.viewUrl || '', lastCount: S.entries.length, lastError: '' });
+    S.backupMsg = `Backed up ${S.entries.length} achievement${S.entries.length === 1 ? '' : 's'} · ${fmtWhen(now.toISOString())}`;
+  } catch (e) {
+    const code = e?.code || '';
+    const why = /not_connected|not_found|not_in_manifest|not_granted/.test(code) ? 'connect Google Drive in claude.ai Settings → Connectors, then try again' : errText(e);
+    await saveBackupDoc({ lastError: `${now.toISOString()} ${why}` });
+    S.backupMsg = '!Backup failed: ' + why;
+    console.error('[at] backup', e);
+  } finally { S.backupBusy = false; renderFooter(); }
+}
+// Scheduled run: checked on open and every minute while the page is open.
+function maybeAutoBackup() {
+  if (!canBackup() || !S.backupLoaded || S.backupBusy || !S.entries.length) return;
+  const last = S.backup?.lastAt ? new Date(S.backup.lastAt) : null;
+  if (!last || last < lastSlot()) runBackup('weekly');
+}
+function openBackupSettings() {
+  const dlg = $('nameDlg'); const { day, time } = sched();
+  const daySel = h('select', { class: 'input', id: 'f-bday' }, DAYS.map((d, i) => h('option', { value: String(i), selected: i === day }, d)));
+  const timeIn = h('input', { class: 'input', id: 'f-btime', type: 'time', value: time });
+  const b = S.backup || {};
+  const save = async () => {
+    const t = /^\d{2}:\d{2}$/.test(timeIn.value) ? timeIn.value : '16:00';
+    await saveBackupDoc({ day: Number(daySel.value), time: t }); dlg.close(); renderFooter();
+  };
+  put(dlg, h('div', { class: 'dlg-head' }, h('h2', { id: 'nameTitle', style: 'margin:0;font-size:17px' }, 'Weekly backup')),
+    h('div', { class: 'dlg-body' },
+      h('p', { class: 'small mute', style: 'margin:0' }, 'A copy of everything goes to “' + FOLDER + '” in your Google Drive once a week. It runs the next time this page is open after the time you pick.'),
+      h('div', { class: 'grid2' }, h('label', { class: 'field' }, h('span', {}, 'Day'), daySel), h('label', { class: 'field' }, h('span', {}, 'Time'), timeIn)),
+      h('p', { class: 'small mute', style: 'margin:0' }, `Next: ${fmtWhen(nextSlot().toISOString())}. Last: ${b.lastAt ? fmtWhen(b.lastAt) : 'never'}.`),
+      b.lastFile && /^https:\/\//.test(b.lastFile) ? h('a', { class: 'small', href: b.lastFile, target: '_blank', rel: 'noopener' }, 'Open the last backup in Drive') : null,
+      h('p', { class: 'xs faint', style: 'margin:0' }, 'To restore, download a backup from Drive and use Import JSON.')),
+    h('div', { class: 'dlg-foot' }, h('span', { class: 'spacer' }),
+      h('button', { class: 'btn ghost', onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { class: 'btn primary', onclick: save }, 'Save')));
+  if (!dlg.open) dlg.showModal();
 }
 
 // ---------- Entry dialog ----------
@@ -966,7 +1103,7 @@ renderAll();
       S.entries = each(docs, normalize, 'entry');
       if (!cached) { clearTimeout(timer); S.stale = false; }
     } catch (e) { showError('entries snapshot', e); }
-    S.loaded.entries = true; renderAll();
+    S.loaded.entries = true; renderAll(); maybeAutoBackup();
   }, (e) => { clearTimeout(timer); S.diag.data = 'error ' + (e?.code || ''); console.error('[at] entries', e); S.loaded.entries = true; say('Couldn’t load achievements: ' + errText(e), 'err'); renderAll(); });
   } catch (e) { clearTimeout(timer); S.diag.data = 'subscribe failed'; S.loaded.entries = true; showError('entries subscribe', e); renderAll(); }
   try { db.collection('comments').onSnapshot(async (snap) => {
@@ -975,9 +1112,29 @@ renderAll();
       const ids = [...new Set(S.comments.map((c) => c.by).filter((id) => id && !(id in S.names)))];
       if (ids.length) { try { const ps = await user.profiles(ids); for (const id of ids) S.names[id] = ps?.[id]?.name || ''; } catch {} }
     } catch (e) { showError('comments snapshot', e); }
-    S.loaded.comments = true; renderAll();
+    S.loaded.comments = true; renderAll(); maybeAutoBackup();
     try { const dlg = $('dlg'); if (dlg.open && dlg._redraw) dlg._redraw(); } catch (e) { showError('dialog', e); }
   }, (e) => say('Couldn’t load comments: ' + errText(e), 'err')); } catch (e) { showError('comments subscribe', e); }
+
+  // Display names people chose for themselves (names/<id>). Asked for once, after the first real read.
+  try { db.collection('names').onSnapshot((snap) => {
+    try { const m = {}; for (const d of snap.docs || []) { const n = String(d.data()?.name || '').trim().slice(0, 60); if (n) m[d.id] = n; } S.dn = m; } catch (e) { showError('names', e); }
+    if (!snap.metadata?.fromCache) { S.dnLoaded = true; userP.then(() => askName(false)); }
+    renderAll();
+  }, (e) => console.error('[at] names', e)); } catch (e) { showError('names subscribe', e); }
+
+  // Your backup settings and history, private to you.
+  userP.then(() => {
+    if (!S.isOwner || !S.me) return;
+    try {
+      S.backupRef = db.doc('data/users/' + S.me + '/backup');
+      S.backupRef.onSnapshot((snap) => {
+        try { if (!snap.metadata?.fromCache || snap.exists) { S.backup = snap.exists ? { ...(snap.data() || {}) } : (S.backup || {}); S.backupLoaded = true; } } catch (e) { showError('backup', e); }
+        renderFooter(); maybeAutoBackup();
+      }, (e) => console.error('[at] backup doc', e));
+    } catch (e) { showError('backup subscribe', e); }
+    setInterval(maybeAutoBackup, 60000);
+  });
 
   // Your own "seen" list, private to you. Falls back to this browser's storage if the database can't hold it.
   let local = {}; try { local = JSON.parse(localStorage.getItem('at-seen') || '{}') || {}; } catch {}
