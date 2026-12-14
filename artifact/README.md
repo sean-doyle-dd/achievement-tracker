@@ -19,6 +19,7 @@ Running the Datadog App in the main Datadog org (DDOG HQ) puts your entries in D
 | Import from Slack & Zendesk | No | Yes: finds Slack kudos that mention you and your good CSAT with comments for the selected period, drafted by Claude without customer names; you pick which to keep, then each one opens in the edit form to check before it's saved. Uses your own connectors. Needs the Zendesk and Slack connectors added in claude.ai Settings → Connectors. |
 | Storage | 2 Datadog Datastores | The artifact's own database (`entries`, `comments`, `names`) |
 | Export | JSON, CSV, Markdown | JSON, CSV, Markdown, copy as text |
+| Backups | Manual JSON backup | Weekly automatic backup to your Google Drive, plus **Back up now** |
 
 ## Set up your own copy
 
@@ -47,11 +48,24 @@ The first time anyone opens the page it asks for their name. Change it later wit
 
 Use **Contributor**, not Editor: Editors can publish new versions of the page, which could change its rules. Your manager must be in the same claude.ai organization.
 
+## Backups
+
+The artifact's database is the only live copy, and deleting the artifact deletes it. So the page backs up to your own Google Drive:
+
+- **Weekly**, by default Friday at 16:00. Change the day and time with **Weekly: …** in the footer.
+- **Back up now** in the footer saves a copy straight away.
+- Each backup is a new JSON file (entries, comments and names) in an **Achievement Tracker backups** folder that the page creates in your My Drive. You can move the folder; backups follow it.
+- The page only runs while it's open. If it isn't open at the scheduled time, the backup runs the next time you open it.
+- Only the owner sees the backup controls. The page can only search and create files in Drive, never edit or delete, so old backups are safe.
+- To restore, download a backup from Drive and use **Import JSON**. It skips duplicates.
+
+Needs the **Google Drive** connector in claude.ai **Settings → Connectors**. Backup settings and history are stored privately to you (`data/users/<you>/backup`).
+
 ## Files
 
 | File | What it is |
 |---|---|
 | `index.html` | The whole app: styles, logic (ported from `datadog-app/src/lib`) and UI |
-| `capabilities.json` | What the page is allowed to use: its database (owner-only entries; each person writes only their own name), who's viewing, Claude for Fill with Claude, file downloads, and read-only Slack and Zendesk search |
+| `capabilities.json` | What the page is allowed to use: its database (owner-only entries; each person writes only their own name), who's viewing, Claude for Fill with Claude, file downloads, read-only Slack and Zendesk search, and Google Drive search and create (for backups) |
 
 Your entries are never in this repo; they live in your artifact's database.

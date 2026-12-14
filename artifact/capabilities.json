@@ -48,6 +48,13 @@
           "slack_read_user_profile",
           "slack_search_public_and_private"
         ]
+      },
+      {
+        "server": "Google Drive",
+        "tools": [
+          "search_files",
+          "create_file"
+        ]
       }
     ]
   }

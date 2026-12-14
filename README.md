@@ -22,6 +22,7 @@ The Artifact version fixes each of these:
 
 - **Private by default.** Only you, plus the people you share it with, can open it.
 - **Knows who is viewing.** Anyone who isn't the owner automatically gets manager view, and a database rule makes sure only you can add, edit or delete achievements.
+- **Backs itself up.** A weekly copy goes to a folder in your own Google Drive (Friday 16:00 by default, editable on the page), plus a **Back up now** button.
 - **Uses your own claude.ai connectors.** **Import from Slack & Zendesk** finds kudos that mention you and good CSAT with comments. Claude drafts each one without customer names, and you review each in the edit form before it's saved.
 - **Claude built in.** **Fill with Claude** reads pasted text and screenshots. **Suggest with Claude** drafts the impact line and notes.
 - **One file, no deploy step.** Publish it and you have a private link.
