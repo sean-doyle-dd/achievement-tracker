@@ -188,6 +188,7 @@ footer { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--line);
 </div>
 
 <dialog id="dlg" aria-labelledby="dlgTitle"></dialog>
+<dialog id="nameDlg" aria-labelledby="nameTitle" style="width:min(420px,calc(100vw - 32px))"></dialog>
 <input type="file" id="fileImport" accept="application/json,.json" hidden>
 <input type="file" id="fileShot" accept="image/png,image/jpeg,image/webp" hidden>
 
@@ -346,7 +347,7 @@ const catIcon = (c, sm) => h('span', { class: `ico ${sm ? 'sm ' : ''}c-${c}`, ht
 // ---------- State ----------
 const S = {
   entries: [], comments: [], loaded: { entries: false, comments: false }, stale: false,
-  db: null, user: null, sample: null, downloads: null, me: '', isOwner: false, canWrite: null, names: {},
+  db: null, user: null, sample: null, downloads: null, me: '', isOwner: false, canWrite: null, names: {}, dn: {}, dnLoaded: false, nameAsked: false,
   preview: false, view: location.hash === '#review' ? 'review' : 'timeline', filter: 'all',
   period: (() => { try { return localStorage.getItem('at-period') || currentPeriod(); } catch { return currentPeriod(); } })(),
   draftImage: '', busy: '', msg: null, writeRefused: false,
@@ -373,7 +374,42 @@ const sorted = (l) => [...l].sort((a, b) => b.date.localeCompare(a.date) || b.cr
 const commentsFor = (id) => S.comments.filter((c) => c.entry_id === id).sort((a, b) => a.created_at.localeCompare(b.created_at));
 const say = (text, kind = '') => { S.msg = text ? { text, kind } : null; renderBanner(); };
 const errText = (e) => (e && (e.message || e.code)) || String(e);
-const whoName = (id) => (id && id === S.me) ? 'You' : (S.names[id] || (S.isOwner ? 'Manager' : 'Someone'));
+// Your own comments read "You" in your view. Everywhere else (and in "Preview manager view") they show the
+// name each person chose on first visit (names/<id>), then their claude.ai profile name.
+// "Preview manager view" acts as the manager would see it: their comments read "You", yours read your name.
+const whoName = (id) => {
+  // Comments carried over from the Datadog App have no author: they're the manager's.
+  if (!id) return S.isOwner && !S.preview ? 'Manager' : 'You';
+  if (S.preview && id !== S.me) return 'You';
+  if (id && id === S.me && !S.preview) return 'You';
+  return S.dn[id] || S.names[id] || (id && id === S.me ? 'You' : (S.isOwner ? 'Manager' : 'Someone'));
+};
+function askName(force) {
+  if (!S.db || !S.me || !canComment() || !S.dnLoaded) return;
+  if (!force) { if (S.nameAsked || S.dn[S.me]) return; try { if (localStorage.getItem('at-name-skip')) return; } catch {} }
+  S.nameAsked = true;
+  const dlg = $('nameDlg');
+  const inp = h('input', { class: 'input', id: 'f-name', maxlength: '60', placeholder: 'e.g. Alex Murphy', value: S.dn[S.me] || S.names[S.me] || '' });
+  const err = h('div', { class: 'small', style: 'color:var(--danger,#c0392b)' });
+  const saveName = async () => {
+    const name = inp.value.trim().slice(0, 60);
+    if (!name) { err.textContent = 'Type a name, or press Skip.'; return; }
+    try { await S.db.doc('names/' + S.me).set({ name, updated_at: new Date().toISOString() }); S.dn = { ...S.dn, [S.me]: name }; dlg.close(); renderAll(); }
+    catch (e) { err.textContent = 'Couldn’t save: ' + errText(e); }
+  };
+  inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); saveName(); } });
+  put(dlg, h('div', { class: 'dlg-head' }, h('h2', { id: 'nameTitle', style: 'margin:0;font-size:17px' }, 'What should we call you?')),
+    h('div', { class: 'dlg-body' },
+      h('p', { class: 'small mute', style: 'margin:0' }, S.isOwner
+        ? 'Your manager sees this name on your comments. You still see “You”.'
+        : 'This name shows on your comments and endorsements.'),
+      h('label', { class: 'field' }, h('span', {}, 'Your name'), inp), err),
+    h('div', { class: 'dlg-foot' }, h('span', { class: 'spacer' }),
+      h('button', { class: 'btn ghost', onclick: () => { try { localStorage.setItem('at-name-skip', '1'); } catch {} dlg.close(); } }, 'Skip'),
+      h('button', { class: 'btn primary', onclick: saveName }, 'Save')));
+  if (!dlg.open) dlg.showModal();
+  setTimeout(() => inp.focus(), 0);
+}
 
 // ---------- Rendering ----------
 const $ = (id) => document.getElementById(id);
@@ -566,6 +602,7 @@ function renderFooter() {
   }
   if (canEdit()) f.append(h('button', { class: 'btn ghost sm', disabled: S.busy === 'import', onclick: () => $('fileImport').click() }, S.busy === 'import' ? 'Importing…' : 'Import JSON'));
   f.append(h('span', { class: 'spacer' }));
+  if (S.me && S.db && canComment() && S.dnLoaded && !S.preview) f.append(h('button', { class: 'btn ghost sm', onclick: () => askName(true) }, S.dn[S.me] ? `Your name: ${S.dn[S.me]}` : 'Set your name'));
   if (S.isOwner) f.append(h('button', { class: 'btn ghost sm', 'aria-pressed': String(S.preview), onclick: () => { S.preview = !S.preview; renderAll(); } }, S.preview ? 'Back to your view' : 'Preview manager view'));
 }
 
@@ -978,6 +1015,13 @@ renderAll();
     S.loaded.comments = true; renderAll();
     try { const dlg = $('dlg'); if (dlg.open && dlg._redraw) dlg._redraw(); } catch (e) { showError('dialog', e); }
   }, (e) => say('Couldn’t load comments: ' + errText(e), 'err')); } catch (e) { showError('comments subscribe', e); }
+
+  // Display names people chose for themselves (names/<id>). Asked for once, after the first real read.
+  try { db.collection('names').onSnapshot((snap) => {
+    try { const m = {}; for (const d of snap.docs || []) { const n = String(d.data()?.name || '').trim().slice(0, 60); if (n) m[d.id] = n; } S.dn = m; } catch (e) { showError('names', e); }
+    if (!snap.metadata?.fromCache) { S.dnLoaded = true; userP.then(() => askName(false)); }
+    renderAll();
+  }, (e) => console.error('[at] names', e)); } catch (e) { showError('names subscribe', e); }
 
   // Your own "seen" list, private to you. Falls back to this browser's storage if the database can't hold it.
   let local = {}; try { local = JSON.parse(localStorage.getItem('at-seen') || '{}') || {}; } catch {}

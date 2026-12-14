@@ -5,6 +5,16 @@
         "path": "entries",
         "read": "view",
         "write": "owner"
+      },
+      {
+        "path": "names",
+        "read": "view",
+        "write": "owner"
+      },
+      {
+        "path": "names/{self}",
+        "read": "view",
+        "write": "interact"
       }
     ]
   },
@@ -20,7 +30,7 @@
   "mcp": {
     "servers": [
       {
-        "server": "claude_ai_Zendesk_MCP",
+        "server": "Zendesk MCP",
         "tools": [
           "search_tickets"
         ]

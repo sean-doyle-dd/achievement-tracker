@@ -30,7 +30,7 @@ The Artifact version fixes each of these:
 
 The timeline, H1/H2 periods, starred highlights, the Review summary with its "Wrapped" page, manager comments and endorsements, the duplicate check, and JSON/CSV/Markdown export. Highlights scoring and the review export work the same in both.
 
-The Artifact version also marks new comments: the latest one shows under each achievement with a **New** tag, plus a banner and a filter, until you open it. What you've seen is tracked per person.
+The Artifact version also marks new comments: the latest one shows under each achievement with a **New** tag, plus a banner and a filter, until you open it. What you've seen is tracked per person. It also asks each person for a name on their first visit, so comments show who wrote them (your own show as **You**).
 
 ## Give your manager access (Artifact version)
 
