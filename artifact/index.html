@@ -149,6 +149,9 @@ textarea.input { resize: vertical; min-height: 70px; }
 
 /* Dialog */
 dialog { border: 1px solid var(--line-strong); border-radius: 12px; background: var(--bg); color: var(--ink); padding: 0; width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
+.chip-e { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); }
+.chip-x { border: 0; background: none; color: var(--mute, inherit); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 0 0 2px; }
+.chip-x:hover { color: var(--danger); }
 dialog::backdrop { background: rgba(10, 6, 18, .55); }
 .dlg-head, .dlg-foot { display: flex; align-items: center; gap: 8px; padding: 14px 18px; flex-wrap: wrap; }
 .dlg-head { border-bottom: 1px solid var(--line); }
@@ -369,6 +372,7 @@ function markSeen(entryId) {
 // Always real booleans: these feed `el.hidden`, which Chrome can try to convert to a string, and the
 // platform's db object can't be converted (that threw and froze the header, the tabs and the list).
 const canEdit = () => Boolean(S.isOwner && !S.preview && S.db);
+// In preview you can still comment and endorse, but it's posted as you (the dialog says so).
 const canComment = () => Boolean(S.db && S.canWrite !== false && !S.writeRefused);
 const inScope = () => S.period === 'all' ? S.entries : S.entries.filter((e) => periodOf(e.date) === S.period);
 const sorted = (l) => [...l].sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at));
@@ -732,11 +736,14 @@ function openEntry(entry, prefill, opts = {}) {
     if (isNew) { put(cBox); return; }
     const cs = commentsFor(e.id); const mineThumb = cs.find((c) => c.reaction === 'thumbsup' && c.by === S.me);
     put(cBox, h('h3', {}, 'Comments'),
-      cs.some((c) => c.reaction) ? h('div', { class: 'row small mute' }, h('span', { html: I.thumb, style: 'display:inline-flex;width:14px' }), `Endorsed by ${[...new Set(cs.filter((c) => c.reaction).map((c) => whoName(c.by)))].join(', ')}`) : null,
+      // One chip per endorsement. You can remove any of them (the owner tidies up); others only their own.
+      cs.some((c) => c.reaction) ? h('div', { class: 'row small mute', style: 'flex-wrap:wrap;gap:6px' }, h('span', { html: I.thumb, style: 'display:inline-flex;width:14px' }), 'Endorsed by',
+        cs.filter((c) => c.reaction).map((c) => h('span', { class: 'chip-e' }, whoName(c.by),
+          (c.by === S.me || S.isOwner) && canComment() ? h('button', { class: 'chip-x', title: 'Remove this endorsement', 'aria-label': `Remove endorsement by ${whoName(c.by)}`, onclick: () => delComment(c).then(drawComments) }, '×') : null))) : null,
       cs.filter((c) => c.text).map((c) => h('div', { class: 'comment' }, h('div', { class: 'row' }, freshIds.has(c.id) ? h('span', { class: 'badge new' }, 'New') : null, h('span', { class: 'who' }, whoName(c.by)), h('span', { class: 'xs faint' }, fmtDay(c.created_at.slice(0, 10))), h('span', { class: 'spacer' }),
         (c.by === S.me || S.isOwner) && canComment() ? h('button', { class: 'btn ghost sm danger', onclick: () => delComment(c).then(drawComments) }, 'Delete') : null), h('div', {}, c.text))),
       cs.filter((c) => c.text).length ? null : h('div', { class: 'small faint' }, 'No comments yet.'),
-      canComment() ? h('div', { class: 'stack' }, cText, h('div', { class: 'row' },
+      canComment() ? h('div', { class: 'stack' }, S.preview ? h('div', { class: 'note small', role: 'note' }, `Posting as ${S.dn[S.me] || S.names[S.me] || 'you'} (preview). Anything you post here is saved under your name; remove it with Delete or ×.`) : null, cText, h('div', { class: 'row' },
         h('button', { class: 'btn sm', onclick: async () => { if (await postComment(e.id, cText.value)) { cText.value = ''; pending = ''; drawComments(); } } }, 'Comment'),
         !(S.isOwner && !S.preview) ? h('button', { class: 'btn sm', 'aria-pressed': String(!!mineThumb), onclick: () => toggleEndorse(e.id, mineThumb).then(drawComments), html: I.thumb + `<span>${mineThumb ? 'Endorsed' : 'Endorse'}</span>` }) : null))
         : h('div', { class: 'small faint' }, 'Ask the owner for Contributor access to comment.'));
