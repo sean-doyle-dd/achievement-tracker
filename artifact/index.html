@@ -177,6 +177,19 @@ textarea.input { resize: vertical; min-height: 70px; }
 .gp-bar i.on { background: var(--ok); border-color: var(--ok); }
 .gp-row { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; padding: 6px; margin: 0 -6px; border-radius: 6px; cursor: pointer; }
 .gp-row:hover { background: var(--panel); }
+.gp-row { grid-template-columns: 22px 1fr 14px; }
+.gp-chev { width: 14px; height: 14px; margin-top: 2px; color: var(--faint); transition: transform .15s; }
+.gp-chev svg { width: 14px; height: 14px; }
+.gp-row[aria-expanded="true"] .gp-chev { transform: rotate(90deg); }
+.gp-open { margin: -2px 0 6px 30px; }
+.gp-open .gsteps { margin-top: 0; }
+.gsteps { display: grid; gap: 2px; margin-top: 8px; }
+.gstep { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.35; padding: 2px 0; }
+.gstep input { margin-top: 2px; accent-color: var(--ok); }
+.gstep.done span { text-decoration: line-through; color: var(--faint); }
+.gmini { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.gmini b { flex: 1; max-width: 220px; height: 6px; border-radius: 3px; background: var(--panel); border: 1px solid var(--line); overflow: hidden; }
+.gmini b i { display: block; height: 100%; background: var(--ok); }
 .badge.late { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); height: 18px; }
 .best-rank { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .best-num { font-size: 20px; font-weight: 800; line-height: 1; color: var(--wc); font-variant-numeric: tabular-nums; }
@@ -417,7 +430,7 @@ function viewFromHash() { const v = (location.hash || '').slice(1); return ['rev
 const S = {
   entries: [], comments: [], loaded: { entries: false, comments: false }, stale: false,
   db: null, user: null, sample: null, downloads: null, me: '', isOwner: false, canWrite: null, names: {}, dn: {}, dnLoaded: false, nameAsked: false,
-  preview: false, view: viewFromHash(), filter: 'all', goals: [], goalsLoaded: false,
+  preview: false, gpOpen: new Set(), view: viewFromHash(), filter: 'all', goals: [], goalsLoaded: false,
   period: (() => { try { return localStorage.getItem('at-period') || currentPeriod(); } catch { return currentPeriod(); } })(),
   draftImage: '', busy: '', msg: null, writeRefused: false,
   seen: {}, seenLoaded: false, seenRef: null, seenSaving: Promise.resolve(),
@@ -655,19 +668,32 @@ function goalsPanel() {
   if (!all.length && !canEdit()) return null;
   const open = all.filter((g) => g.status !== 'done').sort((a, b) => (a.target || '9999').localeCompare(b.target || '9999') || a.order - b.order);
   const toGoals = () => { location.hash = 'goals'; };
-  const pct = all.length ? Math.round((100 * done.length) / all.length) : 0;
+  if (!S.gpAuto) { S.gpAuto = true; const first = open.slice(0, 3).find((g) => nextStep(g)); if (first) S.gpOpen.add(first.id); } // open the first goal with steps left, once
+  const pct = all.length ? Math.round((100 * all.reduce((t, g) => t + goalProgress(g), 0)) / all.length) : 0; // steps count towards it
+  const bar = [...all].sort((a, b) => goalProgress(b) - goalProgress(a));
   const late = open.filter((g) => g.target && g.target < today()).length;
   return h('section', { class: 'gp', 'aria-label': 'Goals progress' },
     h('div', {}, h('div', { class: 'kicker', style: 'color:var(--ok)' }, 'Goals progress'),
-      all.length ? h('div', { class: 'gp-top' }, h('span', { class: 'gp-big' }, `${done.length} of ${all.length}`), h('span', { class: 'small mute' }, `done · ${pct}%`),
+      all.length ? h('div', { class: 'gp-top' }, h('span', { class: 'gp-big' }, `${done.length} of ${all.length}`), h('span', { class: 'small mute' }, `done · ${pct}% overall`),
         late ? h('span', { class: 'badge late' }, `${late} overdue`) : null) : h('div', { class: 'small mute', style: 'margin-top:4px' }, 'No goals yet. Set what you’re working towards and tick them off here.')),
-    all.length ? h('div', { class: 'gp-bar', role: 'img', 'aria-label': `${done.length} of ${all.length} goals done` },
-      (all.length <= 20 ? all.map((_, i) => h('i', { class: i < done.length ? 'on' : '' })) : [h('i', { class: 'on', style: `flex:${done.length}` }), h('i', { style: `flex:${all.length - done.length}` })])) : null,
+    all.length ? h('div', { class: 'gp-bar', role: 'img', 'aria-label': `${done.length} of ${all.length} goals done, ${pct}% overall` },
+      (all.length <= 20 ? bar.map((g) => { const f = Math.round(100 * goalProgress(g));
+        return h('i', { class: f === 100 ? 'on' : '', style: f > 0 && f < 100 ? `background:linear-gradient(90deg,var(--ok) ${f}%,var(--panel) ${f}%)` : '' }); })
+        : [h('i', { class: 'on', style: `flex:${done.length}` }), h('i', { style: `flex:${all.length - done.length}` })])) : null,
     open.length ? h('div', {}, h('div', { class: 'xs faint', style: 'margin-bottom:2px' }, 'Up next'),
-      open.slice(0, 3).map((g) => { const overdue = g.target && g.target < today();
-        return h('div', { class: 'gp-row', role: 'link', tabindex: '0', onclick: toGoals, onkeydown: (ev) => { if (ev.key === 'Enter') toGoals(); } }, catIcon(g.category, true),
+      open.slice(0, 3).map((g) => { const overdue = g.target && g.target < today(); const isOpen = S.gpOpen.has(g.id);
+        const flip = () => { isOpen ? S.gpOpen.delete(g.id) : S.gpOpen.add(g.id); renderView(); };
+        const allTicked = g.steps.length && g.steps.every((x) => x.done);
+        return h('div', {}, h('div', { class: 'gp-row', role: 'button', tabindex: '0', 'aria-expanded': String(isOpen), onclick: flip, onkeydown: (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); flip(); } } }, catIcon(g.category, true),
           h('div', {}, h('div', { class: 'small', style: 'font-weight:600' }, g.title),
-            h('div', { class: 'xs faint' }, g.target ? (overdue ? h('span', { class: 'badge late' }, 'Was due ' + fmtDay(g.target).replace(/,? \d{4}$/, '')) : 'By ' + fmtDay(g.target)) : 'No target date'))); }),
+            g.steps.length ? h('div', { class: 'xs mute' }, `${g.steps.filter((x) => x.done).length} of ${g.steps.length} steps`, nextStep(g) ? ' · Next: ' + nextStep(g).text : '') : null,
+            h('div', { class: 'xs faint' }, g.target ? (overdue ? h('span', { class: 'badge late' }, 'Was due ' + fmtDay(g.target).replace(/,? \d{4}$/, '')) : 'By ' + fmtDay(g.target)) : 'No target date')),
+          h('span', { class: 'gp-chev', html: I.right })),
+          isOpen ? h('div', { class: 'gp-open' },
+            g.steps.length ? stepsList(g, canEdit()) : h('div', { class: 'xs faint' }, 'No steps yet.'),
+            canEdit() ? h('div', { class: 'row', style: 'gap:6px;margin-top:6px' },
+              allTicked ? h('button', { class: 'btn primary sm', onclick: () => logGoal(g) }, 'Done, log it') : null,
+              h('button', { class: 'btn ghost sm', onclick: () => { S.goalEdit = g.id; location.hash = 'goals'; } }, g.steps.length ? 'Edit steps' : 'Add steps')) : null) : null); }),
       open.length > 3 ? h('div', { class: 'xs faint', style: 'margin-top:2px' }, `+${open.length - 3} more`) : null)
       : all.length ? h('div', { class: 'small', style: 'color:var(--ok);font-weight:600' }, 'All done. Time to set the next one.') : null,
     h('div', { class: 'row' }, h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: toGoals }, all.length ? 'Open Goals' : 'Set a goal')));
@@ -1171,8 +1197,31 @@ function normalizeGoal(raw) {
   const now = new Date().toISOString();
   return { id: str(raw.id) || uuid(), title: str(raw.title).slice(0, 160), category, notes: str(raw.notes).slice(0, 2000),
     target: /^\d{4}-\d{2}-\d{2}$/.test(str(raw.target)) ? str(raw.target) : '', status: raw.status === 'done' ? 'done' : 'open',
+    steps: (Array.isArray(raw.steps) ? raw.steps : []).map((x) => ({ id: str(x?.id) || uuid(), text: str(x?.text).slice(0, 200), done: !!x?.done, done_at: x?.done ? str(x?.done_at) : '' })).filter((x) => x.text).slice(0, 20),
     entry_id: str(raw.entry_id), done_at: str(raw.done_at), order: Number.isFinite(+raw.order) ? +raw.order : 0,
     created_at: str(raw.created_at) || now, updated_at: str(raw.updated_at) || now };
+}
+// A goal with steps moves along as you tick them; one without is 0 until it's done.
+function goalProgress(g) { if (g.status === 'done') return 1; const n = g.steps.length; return n ? g.steps.filter((x) => x.done).length / n : 0; }
+function nextStep(g) { return g.steps.find((x) => !x.done); }
+async function toggleStep(g, id, on) {
+  const steps = g.steps.map((x) => (x.id === id ? { ...x, done: on, done_at: on ? new Date().toISOString() : '' } : x));
+  if (await saveGoal({ ...g, steps }) && on && steps.every((x) => x.done)) say(`Every step of “${g.title}” is done. Press Done, log it to turn it into an achievement.`, 'ok');
+}
+function stepsList(g, editable) {
+  return h('div', { class: 'gsteps' }, g.steps.map((x) => h('label', { class: 'gstep' + (x.done ? ' done' : '') },
+    h('input', { type: 'checkbox', checked: x.done, disabled: !editable || g.status === 'done', 'aria-label': x.text, onchange: (ev) => { ev.target.disabled = true; toggleStep(g, x.id, ev.target.checked); } }),
+    h('span', {}, x.text))));
+}
+function stepsMini(g) {
+  const n = g.steps.length; if (!n) return null; const d = g.steps.filter((x) => x.done).length;
+  return h('div', { class: 'gmini' }, h('b', { role: 'img', 'aria-label': `${d} of ${n} steps done` }, h('i', { style: `width:${Math.round((100 * d) / n)}%` })), h('span', { class: 'xs faint' }, `${d} of ${n} steps`));
+}
+// "Done, log it": the entry form pre-filled from the goal; saving it marks the goal done and links the entry.
+function logGoal(g) {
+  const fin = g.steps.filter((x) => x.done).map((x) => x.text);
+  openEntry(null, { category: g.category, title: g.title, notes: [g.notes, fin.length ? 'Steps: ' + fin.join('; ') + '.' : ''].filter(Boolean).join('\n') }, {
+    onSaved: async (entry) => { await saveGoal({ ...g, status: 'done', entry_id: entry.id, done_at: new Date().toISOString() }); say(`Goal done and logged: “${entry.title}”.`, 'ok'); } });
 }
 async function saveGoal(g) {
   try { await S.db.doc('goals/' + g.id).set({ ...g, updated_at: new Date().toISOString() }); return true; }
@@ -1184,16 +1233,20 @@ function goalForm(g) {
   const cat = h('select', { class: 'input', id: 'g-category' }, CAT_KEYS.map((k) => h('option', { value: k, selected: k === g.category }, CATEGORIES[k])));
   const target = h('input', { class: 'input', id: 'g-target', type: 'date', value: g.target });
   const notes = h('textarea', { class: 'input', id: 'g-notes', style: 'min-height:48px', placeholder: 'Optional: why it matters, where it comes from' }); notes.value = g.notes;
+  const steps = h('textarea', { class: 'input', id: 'g-steps', style: 'min-height:84px', placeholder: 'One per line, e.g.\nFinish the prep course\nTake a practice exam\nBook the exam' }); steps.value = g.steps.map((x) => x.text).join('\n');
   const err = h('div');
   const box = h('div', { class: 'card-box stack' });
   const save = h('button', { class: 'btn primary sm', onclick: async () => {
-    const next = normalizeGoal({ ...g, title: title.value, category: cat.value, target: target.value, notes: notes.value, order: editing ? g.order : Date.now() });
+    const had = new Map(g.steps.map((x) => [x.text.toLowerCase(), x])); // keep ticks on steps whose text didn't change
+    const stepList = steps.value.split('\n').map((t) => t.trim()).filter(Boolean).map((t) => had.get(t.toLowerCase()) || { text: t, done: false });
+    const next = normalizeGoal({ ...g, title: title.value, category: cat.value, target: target.value, notes: notes.value, steps: stepList, order: editing ? g.order : Date.now() });
     if (!next.title) { put(err, h('div', { class: 'note err' }, 'Give the goal a title.')); return; }
     save.disabled = true;
-    if (await saveGoal(next)) { S.goalEdit = null; if (!editing) { title.value = ''; notes.value = ''; target.value = ''; } renderView(); } else save.disabled = false;
+    if (await saveGoal(next)) { S.goalEdit = null; if (!editing) { title.value = ''; notes.value = ''; target.value = ''; steps.value = ''; } renderView(); } else save.disabled = false;
   } }, editing ? 'Update goal' : 'Add goal');
   put(box, h('div', { class: 'grid2' }, h('label', { class: 'field' }, h('span', {}, 'Goal'), title), h('label', { class: 'field' }, h('span', {}, 'Becomes'), cat)),
     h('div', { class: 'grid2' }, h('label', { class: 'field' }, h('span', {}, 'Target date (optional)'), target), h('label', { class: 'field' }, h('span', {}, 'Notes'), notes)),
+    h('label', { class: 'field' }, h('span', {}, 'Steps (optional, one per line)'), steps),
     err, h('div', { class: 'row' }, save, editing ? h('button', { class: 'btn ghost sm', onclick: () => { S.goalEdit = null; renderView(); } }, 'Cancel') : null));
   return box;
 }
@@ -1214,10 +1267,10 @@ function goalsView() {
     frag.append(h('div', { class: 'item', style: 'cursor:default' }, catIcon(g.category),
       h('div', {}, h('div', { class: 'item-title' }, g.title),
         h('div', { class: 'xs faint' }, [CATEGORIES[g.category], g.target ? (overdue ? 'was due ' : 'by ') + fmtDay(g.target) : ''].filter(Boolean).join(' · ')),
-        g.notes ? h('div', { class: 'small mute', style: 'margin-top:2px' }, g.notes) : null),
+        g.notes ? h('div', { class: 'small mute', style: 'margin-top:2px' }, g.notes) : null,
+        stepsMini(g), g.steps.length ? stepsList(g, editable) : null),
       editable ? h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;justify-content:flex-end' },
-        h('button', { class: 'btn primary sm', onclick: () => openEntry(null, { category: g.category, title: g.title, notes: g.notes }, {
-          onSaved: async (entry) => { await saveGoal({ ...g, status: 'done', entry_id: entry.id, done_at: new Date().toISOString() }); say(`Goal done and logged: “${entry.title}”.`, 'ok'); } }) }, 'Done, log it'),
+        h('button', { class: 'btn primary sm', onclick: () => logGoal(g) }, 'Done, log it'),
         h('button', { class: 'btn ghost sm', onclick: () => { S.goalEdit = g.id; renderView(); } }, 'Edit'),
         h('button', { class: 'btn ghost sm danger', onclick: async (ev) => {
           const b = ev.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Click again'; return; }
@@ -1229,7 +1282,7 @@ function goalsView() {
       const e = S.entries.find((x) => x.id === g.entry_id);
       frag.append(h('div', { class: 'item', style: 'cursor:default;opacity:.8' }, catIcon(g.category),
         h('div', {}, h('div', { class: 'item-title', style: 'text-decoration:line-through' }, g.title),
-          h('div', { class: 'xs faint' }, 'Done ' + (g.done_at ? fmtDay(g.done_at.slice(0, 10)) : ''), e ? ' · ' : '',
+          h('div', { class: 'xs faint' }, 'Done ' + (g.done_at ? fmtDay(g.done_at.slice(0, 10)) : ''), g.steps.length ? ` · ${g.steps.length} steps` : '', e ? ' · ' : '',
             e ? h('a', { href: '#goals', onclick: (ev) => { ev.preventDefault(); openEntry(e); } }, 'See the achievement') : null)),
         editable ? h('button', { class: 'btn ghost sm', onclick: () => saveGoal({ ...g, status: 'open', done_at: '', entry_id: '' }) }, 'Reopen') : h('span')));
     }
