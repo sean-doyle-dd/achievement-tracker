@@ -73,7 +73,7 @@ textarea.input { resize: vertical; min-height: 70px; }
 .note.ok { border-color: var(--ok); color: var(--ok); }
 
 .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 20px; }
-.tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
+.tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--line); margin-bottom: 20px; position: sticky; top: 0; z-index: 3; background: var(--bg); padding-top: 6px; } /* stays in reach while scrolling a long timeline */
 .tab { background: none; border: 0; padding: 8px 0; cursor: pointer; font-weight: 600; color: var(--mute); border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--acc); }
 
@@ -909,6 +909,22 @@ async function runBackup(kind) {
   } finally { S.backupBusy = false; renderFooter(); }
 }
 // Scheduled run: checked on open and every minute while the page is open.
+// The Settings section is kept between renders, so the button reports on itself: busy while it runs, then the result
+// right beside it (and in the banner), with a short pause so a second click doesn't make a second copy by accident.
+function backupNowButton() {
+  const status = h('span', { class: 'xs', role: 'status', 'aria-live': 'polite' });
+  const btn = h('button', { class: 'btn ghost sm', disabled: S.backupBusy, onclick: async () => {
+    if (S.backupBusy) return;
+    btn.disabled = true; btn.textContent = 'Backing up…'; status.textContent = ''; S.backupMsg = '';
+    await runBackup('manual');
+    const m = S.backupMsg || '!Backup didn’t run, try again'; const bad = m.startsWith('!');
+    status.textContent = bad ? m.slice(1) : m; status.style.color = bad ? 'var(--danger)' : 'var(--ok)';
+    say(bad ? m.slice(1) : m + ' to your Google Drive.', bad ? 'err' : 'ok');
+    btn.textContent = bad ? 'Back up now' : 'Backed up ✓';
+    setTimeout(() => { btn.disabled = false; btn.textContent = 'Back up now'; }, bad ? 0 : 8000);
+  } }, S.backupBusy ? 'Backing up…' : 'Back up now');
+  return h('span', { class: 'row', style: 'gap:8px' }, status, btn);
+}
 function maybeAutoBackup() {
   if (!canBackup() || !S.backupLoaded || S.backupBusy || !S.entries.length) return;
   const last = S.backup?.lastAt ? new Date(S.backup.lastAt) : null;
@@ -1182,7 +1198,7 @@ function settingsView() {
     if (S.backupLoaded) {
       const f = backupForm();
       wrap.append(sec('Weekly backup', f.desc, ...f.body, h('div', { class: 'row' }, saveRow(async () => { await f.save(); }),
-        h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', disabled: S.backupBusy, onclick: () => runBackup('manual') }, 'Back up now'))));
+        h('span', { class: 'spacer' }), backupNowButton())));
     }
     if (S.scanLoaded) {
       const f = scanForm();
