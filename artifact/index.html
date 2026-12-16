@@ -696,7 +696,7 @@ function goalsPanel() {
             g.steps.length ? stepsList(g, canEdit()) : h('div', { class: 'xs faint' }, 'No steps yet.'),
             canEdit() ? h('div', { class: 'row', style: 'gap:6px;margin-top:6px' },
               allTicked ? h('button', { class: 'btn primary sm', onclick: () => logGoal(g) }, 'Done, log it') : null,
-              h('button', { class: 'btn ghost sm', onclick: () => { S.goalEdit = g.id; location.hash = 'goals'; } }, g.steps.length ? 'Edit steps' : 'Add steps')) : null) : null); }),
+              h('button', { class: 'btn ghost sm', onclick: () => { S.goalEdit = g.id; S.goalEditEl = null; location.hash = 'goals'; } }, g.steps.length ? 'Edit steps' : 'Add steps')) : null) : null); }),
       open.length > 3 ? h('div', { class: 'xs faint', style: 'margin-top:2px' }, `+${open.length - 3} more`) : null)
       : all.length ? h('div', { class: 'small', style: 'color:var(--ok);font-weight:600' }, 'All done. Time to set the next one.') : null,
     h('div', { class: 'row' }, h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: toGoals }, all.length ? 'Open Goals' : 'Set a goal')));
@@ -1242,15 +1242,17 @@ function goalForm(g) {
   const save = h('button', { class: 'btn primary sm', onclick: async () => {
     const had = new Map(g.steps.map((x) => [x.text.toLowerCase(), x])); // keep ticks on steps whose text didn't change
     const stepList = steps.value.split('\n').map((t) => t.trim()).filter(Boolean).map((t) => had.get(t.toLowerCase()) || { text: t, done: false });
-    const next = normalizeGoal({ ...g, title: title.value, category: cat.value, target: target.value, notes: notes.value, steps: stepList, order: editing ? g.order : Date.now() });
+    // A new goal needs its own id each time: this form is kept between renders, so reusing g.id would overwrite the last goal added.
+    const next = normalizeGoal({ ...g, ...(editing ? {} : { id: uuid(), created_at: new Date().toISOString() }), title: title.value, category: cat.value, target: target.value, notes: notes.value, steps: stepList, order: editing ? g.order : Date.now() });
     if (!next.title) { put(err, h('div', { class: 'note err' }, 'Give the goal a title.')); return; }
     save.disabled = true;
-    if (await saveGoal(next)) { S.goalEdit = null; if (!editing) { title.value = ''; notes.value = ''; target.value = ''; steps.value = ''; } renderView(); } else save.disabled = false;
+    const ok = await saveGoal(next); save.disabled = false; // the add form is kept between renders, so it must be usable again
+    if (ok) { if (editing) { S.goalEdit = null; S.goalEditEl = null; } else { title.value = ''; notes.value = ''; target.value = ''; steps.value = ''; } renderView(); }
   } }, editing ? 'Update goal' : 'Add goal');
   put(box, h('div', { class: 'grid2' }, h('label', { class: 'field' }, h('span', {}, 'Goal'), title), h('label', { class: 'field' }, h('span', {}, 'Becomes'), cat)),
     h('div', { class: 'grid2' }, h('label', { class: 'field' }, h('span', {}, 'Target date (optional)'), target), h('label', { class: 'field' }, h('span', {}, 'Notes'), notes)),
     h('label', { class: 'field' }, h('span', {}, 'Steps (optional, one per line)'), steps),
-    err, h('div', { class: 'row' }, save, editing ? h('button', { class: 'btn ghost sm', onclick: () => { S.goalEdit = null; renderView(); } }, 'Cancel') : null));
+    err, h('div', { class: 'row' }, save, editing ? h('button', { class: 'btn ghost sm', onclick: () => { S.goalEdit = null; S.goalEditEl = null; renderView(); } }, 'Cancel') : null));
   return box;
 }
 function goalsView() {
@@ -1280,7 +1282,7 @@ function goalsView() {
         stepsMini(g), g.steps.length ? stepsList(g, editable) : null),
       editable ? h('div', { class: 'row', style: 'gap:6px;flex-wrap:wrap;justify-content:flex-end' },
         h('button', { class: 'btn primary sm', onclick: () => logGoal(g) }, 'Done, log it'),
-        h('button', { class: 'btn ghost sm', onclick: () => { S.goalEdit = g.id; renderView(); } }, 'Edit'),
+        h('button', { class: 'btn ghost sm', onclick: () => { S.goalEdit = g.id; S.goalEditEl = null; renderView(); } }, 'Edit'),
         h('button', { class: 'btn ghost sm danger', onclick: async (ev) => {
           const b = ev.currentTarget; if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.textContent = 'Click again'; return; }
           try { await S.db.doc('goals/' + g.id).delete(); } catch (x) { say('Couldn’t delete: ' + errText(x), 'err'); } } }, 'Delete')) : h('span')));
