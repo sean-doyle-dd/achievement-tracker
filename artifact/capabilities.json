@@ -7,6 +7,11 @@
         "write": "owner"
       },
       {
+        "path": "goals",
+        "read": "view",
+        "write": "owner"
+      },
+      {
         "path": "names",
         "read": "view",
         "write": "owner"
@@ -53,7 +58,9 @@
         "server": "Google Drive",
         "tools": [
           "search_files",
-          "create_file"
+          "create_file",
+          "read_file_content",
+          "get_file_metadata"
         ]
       }
     ]

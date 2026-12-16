@@ -168,19 +168,30 @@ textarea.input { resize: vertical; min-height: 70px; }
 .wins-dot { width: 7px; height: 7px; padding: 0; border-radius: 4px; border: 0; background: var(--line-strong); cursor: pointer; transition: width .2s ease; }
 .wins-dot[aria-current="true"] { width: 18px; background: var(--wc); }
 .wins.best { --wc: var(--acc); }
+/* Goals progress: a static card under Greatest achievements. */
+.gp { border: 1px solid var(--line-strong); border-radius: 12px; background: var(--raised); padding: 12px 14px; margin-bottom: 18px; display: grid; gap: 10px; }
+.gp-top { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.gp-big { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1; }
+.gp-bar { display: flex; gap: 3px; height: 8px; }
+.gp-bar i { flex: 1; border-radius: 4px; background: var(--panel); border: 1px solid var(--line); }
+.gp-bar i.on { background: var(--ok); border-color: var(--ok); }
+.gp-row { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; padding: 6px; margin: 0 -6px; border-radius: 6px; cursor: pointer; }
+.gp-row:hover { background: var(--panel); }
+.badge.late { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); height: 18px; }
 .best-rank { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .best-num { font-size: 20px; font-weight: 800; line-height: 1; color: var(--wc); font-variant-numeric: tabular-nums; }
 .badge.gold { background: color-mix(in srgb, var(--gold) 18%, transparent); color: var(--gold); }
 @media (max-width: 520px) { .wins-stage { grid-template-columns: 1fr; } .wins-arrow { display: none; } }
 /* Wide screens: the carousel moves into the empty space right of the 820px column and stays put while you scroll. */
 @media (min-width: 1360px) {
-  .wins { position: fixed; top: 96px; left: calc(50% + 430px); width: clamp(250px, calc(50vw - 450px), 340px); max-height: calc(100vh - 120px); overflow: auto; margin: 0; z-index: 2; box-shadow: 0 6px 24px #0000001a; }
+  .side { position: fixed; top: 96px; width: clamp(250px, calc(50vw - 450px), 340px); max-height: calc(100vh - 120px); overflow: auto; z-index: 2; display: grid; gap: 12px; align-content: start; padding: 2px 2px 12px; }
+  .side-r { left: calc(50% + 430px); } .side-l { right: calc(50% + 430px); }
+  .side .wins, .side .gp { margin: 0; box-shadow: 0 6px 24px #0000001a; }
   .wins-head { flex-direction: column; align-items: stretch; gap: 6px; }
   .wins-head .spacer { display: none; }
   .wins-tabs { align-self: flex-start; }
   .wins-stage { grid-template-columns: 26px 1fr 26px; gap: 2px; padding-inline: 4px; }
   .wins-arrow { width: 26px; height: 26px; }
-  .wins.best { left: auto; right: calc(50% + 430px); }
   .wins-slide { grid-template-columns: 1fr; gap: 8px; padding: 10px 8px; min-height: 170px; }
   .best-rank { flex-direction: row; }
   .wins-slide .item-title { -webkit-line-clamp: 3; }
@@ -543,8 +554,11 @@ function timelineView() {
     })()), ` on ${newEntries.length} ${newEntries.length === 1 ? 'achievement' : 'achievements'}`),
     h('span', { class: 'spacer' }),
     h('button', { class: 'btn sm', onclick: () => { S.filter = 'new'; renderView(); } }, 'Show them')));
-  try { const w = bestWidget(rest); if (w) frag.append(w); } catch (e) { showError('greatest achievements', e); }
-  try { const w = winsWidget(list.filter(isWin)); if (w) frag.append(w); } catch (e) { showError('customer wins', e); }
+  const panel = (name, f) => { try { return f(); } catch (e) { showError(name, e); return null; } };
+  const left = [panel('greatest achievements', () => bestWidget(rest)), panel('goals progress', goalsPanel)].filter(Boolean);
+  const right = [panel('customer wins', () => winsWidget(list.filter(isWin)))].filter(Boolean);
+  if (left.length) frag.append(h('div', { class: 'side side-l' }, left));
+  if (right.length) frag.append(h('div', { class: 'side side-r' }, right));
   frag.append(h('div', { class: 'filters', role: 'group', 'aria-label': 'Filter by type' }, opts.map((o) =>
     h('button', { class: 'chip', 'aria-pressed': String(S.filter === o.v), onclick: () => { S.filter = o.v; renderView(); } },
       o.icon ? h('span', { html: o.icon, style: 'display:inline-flex' }) : null, o.label, h('span', { class: 'n' }, o.n)))));
@@ -633,6 +647,30 @@ function winsWidget(wins) {
       count.textContent = `${i - start[k] + 1} of ${nOf(k)} ${k === 'csat' ? 'CSAT' : 'tickets'}`;
       seeAll.textContent = `See all ${nOf(k)} as a list`;
     } });
+}
+// How far through your goals you are, and what's next (soonest target first). Goals aren't tied to a half, so this counts them all.
+function goalsPanel() {
+  if (!S.goalsLoaded) return null;
+  const all = S.goals; const done = all.filter((g) => g.status === 'done');
+  if (!all.length && !canEdit()) return null;
+  const open = all.filter((g) => g.status !== 'done').sort((a, b) => (a.target || '9999').localeCompare(b.target || '9999') || a.order - b.order);
+  const toGoals = () => { location.hash = 'goals'; };
+  const pct = all.length ? Math.round((100 * done.length) / all.length) : 0;
+  const late = open.filter((g) => g.target && g.target < today()).length;
+  return h('section', { class: 'gp', 'aria-label': 'Goals progress' },
+    h('div', {}, h('div', { class: 'kicker', style: 'color:var(--ok)' }, 'Goals progress'),
+      all.length ? h('div', { class: 'gp-top' }, h('span', { class: 'gp-big' }, `${done.length} of ${all.length}`), h('span', { class: 'small mute' }, `done · ${pct}%`),
+        late ? h('span', { class: 'badge late' }, `${late} overdue`) : null) : h('div', { class: 'small mute', style: 'margin-top:4px' }, 'No goals yet. Set what you’re working towards and tick them off here.')),
+    all.length ? h('div', { class: 'gp-bar', role: 'img', 'aria-label': `${done.length} of ${all.length} goals done` },
+      (all.length <= 20 ? all.map((_, i) => h('i', { class: i < done.length ? 'on' : '' })) : [h('i', { class: 'on', style: `flex:${done.length}` }), h('i', { style: `flex:${all.length - done.length}` })])) : null,
+    open.length ? h('div', {}, h('div', { class: 'xs faint', style: 'margin-bottom:2px' }, 'Up next'),
+      open.slice(0, 3).map((g) => { const overdue = g.target && g.target < today();
+        return h('div', { class: 'gp-row', role: 'link', tabindex: '0', onclick: toGoals, onkeydown: (ev) => { if (ev.key === 'Enter') toGoals(); } }, catIcon(g.category, true),
+          h('div', {}, h('div', { class: 'small', style: 'font-weight:600' }, g.title),
+            h('div', { class: 'xs faint' }, g.target ? (overdue ? h('span', { class: 'badge late' }, 'Was due ' + fmtDay(g.target).replace(/,? \d{4}$/, '')) : 'By ' + fmtDay(g.target)) : 'No target date'))); }),
+      open.length > 3 ? h('div', { class: 'xs faint', style: 'margin-top:2px' }, `+${open.length - 3} more`) : null)
+      : all.length ? h('div', { class: 'small', style: 'color:var(--ok);font-weight:600' }, 'All done. Time to set the next one.') : null,
+    h('div', { class: 'row' }, h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: toGoals }, all.length ? 'Open Goals' : 'Set a goal')));
 }
 // The same picks as the Review summary's highlights (stars first, then tools, endorsements, certifications…), without the CSAT and ticket wins shown on the right.
 function bestWidget(rest) {
@@ -1710,7 +1748,7 @@ renderAll();
 
   try { db.collection('goals').onSnapshot((snap) => {
     try { S.goals = each(snap.docs || [], normalizeGoal, 'goal'); } catch (e) { showError('goals snapshot', e); }
-    S.goalsLoaded = true; if (S.view === 'goals') renderView();
+    S.goalsLoaded = true; if (S.view === 'goals' || S.view === 'timeline') renderView();
   }, (e) => { S.goalsLoaded = true; console.error('[at] goals', e); }); } catch (e) { showError('goals subscribe', e); }
 
   // Display names people chose for themselves (names/<id>). Asked for once, after the first real read.
