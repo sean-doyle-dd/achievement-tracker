@@ -4,7 +4,7 @@ One HTML page, published as a private Claude Artifact on claude.ai.
 
 ## What it does
 
-- **Log achievements:** Import from Slack & Zendesk, Fill with Claude (paste text or a screenshot), or add them manually. **Suggest with Claude** drafts the impact and notes.
+- **Log achievements:** Import from Slack & Zendesk (Slack kudos that mention you, good CSAT, and complex tickets you solved), Fill with Claude (paste text or a screenshot), or add them manually. **Suggest with Claude** drafts the impact and notes.
 - **Review summary:** pick H1 or H2, then **Copy as text** for your self-review.
 - **Manager view:** your manager comments and endorses; only you can add, edit or delete. New comments get a **New** tag.
 - **Names:** everyone sets a name on first visit. Your own comments show as **You**.
