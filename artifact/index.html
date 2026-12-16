@@ -183,6 +183,9 @@ textarea.input { resize: vertical; min-height: 70px; }
 .gp-row[aria-expanded="true"] .gp-chev { transform: rotate(90deg); }
 .gp-open { margin: -2px 0 6px 30px; }
 .gp-open .gsteps { margin-top: 0; }
+.g-editing { border: 1px solid var(--acc); border-radius: 12px; margin: 10px 0 14px; background: color-mix(in srgb, var(--acc) 6%, transparent); }
+.g-editing > .g-edit-h { display: flex; align-items: center; gap: 10px; padding: 10px 14px 0; }
+.g-editing > .card-box { border: 0; background: transparent; }
 .gsteps { display: grid; gap: 2px; margin-top: 8px; }
 .gstep { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.35; padding: 2px 0; }
 .gstep input { margin-top: 2px; accent-color: var(--ok); }
@@ -1262,7 +1265,13 @@ function goalsView() {
   frag.append(h('div', { class: 'section-h' }, h('h2', {}, `Working on (${open.length})`)));
   if (!open.length) frag.append(h('div', { class: 'empty' }, h('h2', {}, 'No open goals'), editable ? 'Add one above.' : 'Nothing set yet.'));
   for (const g of open) {
-    if (S.goalEdit === g.id && editable) { if (!S.goalEditEl || S.goalEditEl._id !== g.id) { S.goalEditEl = goalForm(g); S.goalEditEl._id = g.id; } frag.append(S.goalEditEl); continue; }
+    if (S.goalEdit === g.id && editable) {
+      const fresh = !S.goalEditEl || S.goalEditEl._id !== g.id;
+      if (fresh) { S.goalEditEl = h('section', { class: 'g-editing', 'aria-label': 'Editing ' + g.title },
+        h('div', { class: 'g-edit-h' }, catIcon(g.category, true), h('div', {}, h('div', { class: 'kicker', style: 'color:var(--acc)' }, 'Editing'), h('div', { class: 'small', style: 'font-weight:600' }, g.title))),
+        goalForm(g)); S.goalEditEl._id = g.id;
+        requestAnimationFrame(() => { S.goalEditEl?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' }); S.goalEditEl?.querySelector('#g-title')?.focus(); }); }
+      frag.append(S.goalEditEl); continue; }
     const overdue = g.target && g.target < today();
     frag.append(h('div', { class: 'item', style: 'cursor:default' }, catIcon(g.category),
       h('div', {}, h('div', { class: 'item-title' }, g.title),
